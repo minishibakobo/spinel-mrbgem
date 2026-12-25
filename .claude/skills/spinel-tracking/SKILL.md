@@ -22,7 +22,7 @@ description: Use when checking whether spinel-mrbgem still tracks matz/spinel's 
    - **A runtime file moved or was added**: compare the clone's `lib/` with
      `Mrbgem::RUNTIME` (`lib/spinel_mrbgem/mrbgem.rb`).
    - **The glue fails to compile**: compare the runtime API the glue calls (`SP_GC_SAVE`,
-     `SP_GC_ROOT`, `SP_STR_HDL`, `SP_STR_B`, `sp_str_from_bytes`, `sp_str_byte_len`,
+     `SP_GC_ROOT`, `sp_String_new_shared`, `sp_String_cstr_nil`, `sp_str_from_bytes`, `sp_str_byte_len`,
      `sp_oint_arg_of`, `sp_ofloat_arg`, `sp_native_enter`, `sp_native_callback_enter`,
      `sp_native_callback_leave`, `<name>_spinel_try`) with the clone's `lib/spinel_rt.h` and `lib/sp_sched.h`.
    - **The class proxies fail to compile, or a call through them answers differently**: find the spinel
