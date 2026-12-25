@@ -18,7 +18,11 @@ class TestNewlibIntegration < Test::Unit::TestCase
         assert status.success?, "#{src}:\n#{out}"
         obj
       end
-      out, status = Open3.capture2e("arm-none-eabi-gcc", *ARCH, "--specs=rdimon.specs", "-Wl,-z,max-page-size=0x1000", "-Wl,--gc-sections", *objs, "-lc", "-lm", "-o", "#{dir}/host.elf")
+      stubs = "#{dir}/libspinel_newlib.a"
+      out, status = Open3.capture2e("arm-none-eabi-ar", "rcs", stubs, objs.pop)
+      assert status.success?, out
+      out, status = Open3.capture2e("arm-none-eabi-gcc", *ARCH, "--specs=rdimon.specs", "-Wl,-z,max-page-size=0x1000", "-Wl,--gc-sections", *objs,
+                                    "-Wl,--start-group", "-lc", "-lrdimon", "-lgcc", "-Wl,--end-group", stubs, "-lm", "-o", "#{dir}/host.elf")
       assert status.success?, out
       omit("qemu-arm is required to run the board program") if Fixtures.which("qemu-arm").empty?
       out, = Open3.capture2e("qemu-arm", "#{dir}/host.elf")
