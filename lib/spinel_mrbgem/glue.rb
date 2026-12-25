@@ -159,7 +159,7 @@ module SpinelMrbgem
       fields << (ret.kind == :str ? "const char *ret; size_t ret_len;" : "#{ret.c} ret;") unless ret.kind == :void
       fields << "int unused;" if fields.empty?
       locals = args.each_with_index.select { |t, _| t.kind == :str }.map do |t, i|
-        conv = t.spinel == "sp_String *" ? "SP_STR_HDL(sp_str_from_bytes(c->s#{i}, c->n#{i}))" : "sp_str_from_bytes(c->s#{i}, c->n#{i})"
+        conv = t.spinel == "sp_String *" ? "sp_String_new_shared(sp_str_from_bytes(c->s#{i}, c->n#{i}))" : "sp_str_from_bytes(c->s#{i}, c->n#{i})"
         "  #{t.spinel} a#{i} = #{conv}; SP_GC_ROOT(a#{i});\n"
       end
       call_args = args.each_with_index.map { |t, i| t.kind == :str ? "a#{i}" : "c->a#{i}" }.join(", ")
@@ -168,7 +168,7 @@ module SpinelMrbgem
       store = case ret.kind
               when :void then "  #{call};\n"
               when :str
-                "  c->ret = SP_STR_B(#{call});\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;\n  c->ret = sx_take(c->ret, c->ret_len);\n"
+                "  c->ret = #{ret.spinel == "sp_String *" ? "sp_String_cstr_nil(#{call})" : call};\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;\n  c->ret = sx_take(c->ret, c->ret_len);\n"
               else "  c->ret = #{call};\n"
               end
       strs = copy ? args.each_index.select { args[_1].kind == :str } : []

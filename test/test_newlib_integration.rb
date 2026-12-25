@@ -12,7 +12,7 @@ class TestNewlibIntegration < Test::Unit::TestCase
       flags = [*ARCH, "-O2", "-ffunction-sections", "-fdata-sections", "-Werror=implicit-function-declaration",
                "-include", "#{newlib}/sp_newlib_config.h", "-I#{newlib}", "-I#{gen}/include", "-I#{gen}/src",
                *lib.defines.map { "-D#{_1}" }, *lib.cflags]
-      objs = [Fixtures::CALL_HOST, *Fixtures.runtime_sources(gen)].each_with_index.map do |src, i|
+      objs = [Fixtures::CALL_HOST, *Fixtures.runtime_sources(gen), "#{newlib}/sp_newlib.c"].each_with_index.map do |src, i|
         obj = File.join(dir, "#{i}.o")
         out, status = Open3.capture2e("arm-none-eabi-gcc", "-c", *flags, src, "-o", obj)
         assert status.success?, "#{src}:\n#{out}"
