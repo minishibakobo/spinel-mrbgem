@@ -50,6 +50,25 @@ ruby spinel-mrbgem.rb kernel.rb Calc.add Calc.greet -o calc -d build
 - **`--rbs DIR`**: a directory of RBS signatures for the kernel's methods. Repeat it for more directories.
 - **`--license ID`**: `spec.license`. The default is `MIT`.
 
+### As a subcommand of pico
+
+In a project made with [`pico`](https://github.com/minishibakobo/picoruby-selfhost), name this repository in `pico.yml`:
+
+```yaml
+plugins:
+  spinel: minishibakobo/spinel-mrbgem
+```
+
+`pico lock` records its commit in `pico.lock`, and `pico spinel` takes the arguments above:
+
+```sh
+pico lock
+pico spinel kernel.rb Calc.add Calc.greet -o calc -d build
+```
+
+Add the gem to `build_config/host.rb` with `gem gemdir: File.expand_path("../build/picoruby-calc", __dir__)`, then run
+`pico lock`. `pico` does not install spinel: `SPINEL` or `PATH` names it, for `pico spinel` and for `pico build`.
+
 ### The kernel
 
 A kernel is a module of `def self.` methods, each typed with an inline `#:` RBS comment:
