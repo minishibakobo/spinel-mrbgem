@@ -383,3 +383,8 @@ The integration tests run when their tools are present:
 - `rake spinel:latest` prints matz/spinel's master.
 - `rake spinel:check_pin[ref]` clones matz/spinel at `ref` and runs the suite against it.
 - `rake spinel:bump_pin[ref]` writes `ref` to `spinel.pin` after the suite passes.
+
+## License
+
+MIT. See [LICENSE](LICENSE). A gem holds a copy of spinel-mrbgem and, once built, of spinel's runtime, which is
+under spinel's own MIT License.
