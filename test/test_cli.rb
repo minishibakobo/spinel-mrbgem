@@ -8,6 +8,12 @@ class TestCLI < Test::Unit::TestCase
                  parse("k/calc.rb", "Calc.add", "Calc.even?"))
   end
 
+  def test_the_pico_subcommand_is_this_command_line
+    out, status = Open3.capture2e(File.expand_path("../exe/pico-spinel", __dir__), "--nosuch", chdir: Dir.tmpdir)
+    direct, = Open3.capture2e(RbConfig.ruby, File.expand_path("../spinel-mrbgem.rb", __dir__), "--nosuch", chdir: Dir.tmpdir)
+    assert_equal [1, direct], [status.exitstatus, out]
+  end
+
   def test_several_kernels_name_the_gem_after_the_first
     opts = parse("k/calc.rb", "lib/tick.rb", "Calc.add", "Tick.run")
     assert_equal [["k/calc.rb", "lib/tick.rb"], ["Calc.add", "Tick.run"], "calc"], opts.values_at(:kernels, :entries, :name)

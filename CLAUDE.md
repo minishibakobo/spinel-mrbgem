@@ -19,6 +19,7 @@ kernelのplain C契約（型付きentry）も同じgemに入る。別のtoolは`
 - `lib/spinel_mrbgem/cli.rb` — コマンドライン（kernel、`--gem`、`--gem --dynamic`）
 - `lib/spinel_mrbgem.rb` — `Error`と各fileのrequire
 - `spinel-mrbgem.rb` — コマンドラインの入口
+- `exe/pico-spinel` — `pico spinel`の入口（picoruby-selfhostの`pico`のplugin）
 
 テストも同じ区切り:
 
