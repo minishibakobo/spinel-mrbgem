@@ -11,10 +11,11 @@ description: Use when checking whether spinel-mrbgem still tracks matz/spinel's 
 ## Procedure
 
 1. **Compare** `rake spinel:latest` with `spinel.pin`. When they match, tracking is current.
-2. **Verify** with `rake spinel:check_pin[<latest sha>]`. A failing run keeps its clone and prints the path.
+2. **Verify** with `rake spinel:check_pin[<latest sha>]`, with `PICORUBY_ROOT` set and the tools of README's Development
+   table present, so that no test is omitted. The clone stays in `.cache/spinel-<sha>/`.
 3. **When green**, run `rake spinel:bump_pin[<latest sha>]` and commit `spinel.pin`. The commit message
    names the spinel ref and any change it took to reach green.
-4. **When red**, read the kept clone's actual output before changing code:
+4. **When red**, read the output and the clone before changing code:
    - **A CLI flag or report line changed**: compare `spinel --help` and `spinel --print-build`
      with `Spinel#compile` and `Spinel#build_report` (`lib/spinel_mrbgem/spinel.rb`).
    - **An entry's C type is new**: compare the generated `<name>_spinel.h` with `TYPES`
@@ -22,7 +23,7 @@ description: Use when checking whether spinel-mrbgem still tracks matz/spinel's 
    - **A runtime file moved or was added**: compare the clone's `lib/` with
      `Mrbgem::RUNTIME` (`lib/spinel_mrbgem/mrbgem.rb`).
    - **The glue fails to compile**: compare the runtime API the glue calls (`SP_GC_SAVE`,
-     `SP_GC_ROOT`, `SP_STR_HDL`, `SP_STR_B`, `sp_str_from_bytes`, `sp_str_byte_len`,
+     `SP_GC_ROOT`, `sp_String_new_shared`, `sp_String_cstr_nil`, `sp_str_from_bytes`, `sp_str_byte_len`,
      `sp_oint_arg_of`, `sp_ofloat_arg`, `sp_native_enter`, `sp_native_callback_enter`,
      `sp_native_callback_leave`, `<name>_spinel_try`) with the clone's `lib/spinel_rt.h` and `lib/sp_sched.h`.
    - **The class proxies fail to compile, or a call through them answers differently**: find the spinel
@@ -38,7 +39,7 @@ description: Use when checking whether spinel-mrbgem still tracks matz/spinel's 
 
 `check_pin` runs every test whose tools are present, and omits the others. README's Development table
 lists the tools each test needs. `.github/workflows/test.yml` runs the omitted tests on every push; after
-the user pushes the commit that changes `spinel.pin`, read that run's result.
+the commit that changes `spinel.pin` is pushed, read that run's result.
 
 ## Downstream
 

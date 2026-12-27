@@ -1,0 +1,21 @@
+inherit_mode:
+  merge:
+    - Exclude
+
+AllCops:
+  DisabledByDefault: true
+  NewCops: disable
+  SuggestExtensions: false
+  TargetRubyVersion: 3.2
+  Exclude:
+    - .bundle/**/*
+    - .cache/**/*
+    - examples/rubicure/gem_home/**/*
+
+Lint:
+  Enabled: true
+
+# The kernel's method of type void ignores a value on purpose.
+Lint/Void:
+  Exclude:
+    - test/fixtures/calc.rb

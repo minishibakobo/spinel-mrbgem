@@ -1,4 +1,5 @@
 *.o
 *.a
-/vendor/bundle/
+/.bundle/gems/
+/.cache/
 /examples/rubicure/gem_home

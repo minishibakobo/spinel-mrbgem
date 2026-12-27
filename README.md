@@ -380,10 +380,13 @@ spinel's `docs/newlib.md` describes the settings, the stubs and how to override 
 
 ```sh
 bundle install
-bundle exec rake test
+rake lint test
 ```
 
-The integration tests run when their tools are present:
+`rake` and [`picorake`](https://github.com/minishibakobo/picorake) run the same tasks. The gems go to `.bundle/gems`, and
+`.ruby-version` names the CRuby. `rake test` runs the tests side by side in processes of their own.
+
+The integration tests run when their tools are present, and are omitted otherwise:
 
 | Test | Needs |
 |---|---|
@@ -395,13 +398,18 @@ The integration tests run when their tools are present:
 | `test_rubicure_integration.rb` | `SPINEL`, libffi, `cc`, `PICORUBY_ROOT`, and the gems of `examples/rubicure` installed in its `gem_home` |
 | `test_example_integration.rb` | spinel, `cc`, `PICORUBY_ROOT`; the board build also `arm-none-eabi-gcc` with newlib, and the board run `qemu-arm` |
 
-`qemu-arm` runs on a Linux host only.
+`qemu-arm` runs on a Linux host only. `PICORUBY_REF` in `.github/workflows/test.yml` is the PicoRuby commit the tests run
+with.
 
-`rakelib/spinel.rake` tracks `spinel.pin`:
+The tests keep each build in `.cache/builds/`, under a digest of all it reads: the generated C or gems, the build
+config, the PicoRuby checkout, spinel, the compilers' versions, Ruby and the compiler variables of the environment. A
+test builds again only when one of them differs. Delete `.cache/builds/` to free the space.
 
-- `rake spinel:latest` prints matz/spinel's master.
-- `rake spinel:check_pin[ref]` clones matz/spinel at `ref` and runs the suite against it.
-- `rake spinel:bump_pin[ref]` writes `ref` to `spinel.pin` after the suite passes.
+`rakelib/spinel.rake` tracks `spinel.pin`. It keeps each spinel it builds in `.cache/spinel-<commit>/`.
+
+- `rake spinel:latest` prints the commit of matz/spinel's master.
+- `rake spinel:check_pin[commit]` builds matz/spinel at `commit` and runs the tests with it.
+- `rake spinel:bump_pin[commit]` writes `commit` to `spinel.pin` after the tests pass with it.
 
 ## License
 

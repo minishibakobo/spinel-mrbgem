@@ -91,6 +91,4 @@ end
     SpinelMrbgem::Mrbgem.generate(lib, File.join(dir, "gen"))
     [File.join(dir, "gen"), lib]
   end
-
-  def runtime_sources(gen) = Dir[File.join(gen, "src", "*.c")].reject { File.basename(_1) == "binding.c" }
 end

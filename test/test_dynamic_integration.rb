@@ -1,8 +1,7 @@
 require "test_helper"
+require "picoruby_build"
 
 class TestDynamicIntegration < Test::Unit::TestCase
-  ROOT = ENV.fetch("PICORUBY_ROOT", "")
-
   PROGRAM = <<~RUBY
     g = Lively::Greeter.new("ann", loud: true)
     p g.say_hello("bob"), g.say_bye
@@ -57,53 +56,21 @@ class TestDynamicIntegration < Test::Unit::TestCase
     RUBY
   }.freeze
 
-  VMS = {
-    mruby: ["picoruby", <<~RB],
-      conf.cc.defines << "MRB_INT64"
-      conf.cc.defines << "MRB_NO_BOXING"
-      conf.cc.defines << "MRB_UTF8_STRING"
-      conf.picoruby(alloc_estalloc: false)
-      conf.gembox "minimum"
-      conf.gem core: "picoruby-bin-picoruby"
-    RB
-    mrubyc: ["femtoruby", <<~RB],
-      conf.cc.defines << "PICORB_INT64"
-      conf.cc.defines << "MRBC_TICK_UNIT=4"
-      conf.cc.defines << "MRBC_TIMESLICE_TICK_COUNT=3"
-      conf.cc.defines << "MRBC_USE_STRING_UTF8"
-      conf.femtoruby(alloc_libc: false)
-      conf.gembox "minimum"
-      conf.gem core: "picoruby-require"
-    RB
-  }.freeze
-
   def test_the_lively_program_answers_as_in_cruby
     program = PROGRAM + EXTRAS[:mruby][0]
     out, status = Open3.capture2e(RbConfig.ruby, "-I", File.join(Fixtures::LIVELY, "lib"), "-rlively", "-e", program)
     assert_equal [true, EXPECTED + EXTRAS[:mruby][1]], [status.success?, out]
   end
 
-  VMS.each do |vm, (bin, config)|
+  %i[mruby mrubyc].each do |vm|
     define_method("test_a_gem_that_fluxpinel_runs_builds_into_#{vm}_and_runs") do
-      omit("SPINEL (a built spinel with fluxpinel), cc and PICORUBY_ROOT are required") if !Fixtures.fluxpinel? || Fixtures.which("cc").empty? || !File.exist?(File.join(ROOT, "Rakefile"))
-      Dir.mktmpdir do |dir|
-        gem = nil
-        capture_output { gem = Fixtures.lively_dynamic_gem(dir) }
-        File.write("#{dir}/build.rb", <<~RB)
-          MRuby::Build.new do |conf|
-            conf.toolchain
-            conf.cc.defines << "PICORB_PLATFORM_POSIX"
-          #{config.gsub(/^/, '  ')}  conf.gem gemdir: #{gem.inspect}
-          end
-        RB
-        out, status = Open3.capture2e({ "MRUBY_CONFIG" => "#{dir}/build.rb", "MRUBY_BUILD_DIR" => "#{dir}/build", "SPINEL" => Fixtures.spinel },
-                                      RbConfig.ruby, Gem.bin_path("rake", "rake"), "-j8", chdir: ROOT)
-        assert status.success?, out.lines.last(30).join
-        extra, extra_out = EXTRAS.fetch(vm)
-        File.write("#{dir}/prog.rb", (vm == :mrubyc ? %(require "lively"\n) : "") + PROGRAM + extra)
-        out, = Open3.capture2e("#{dir}/build/host/bin/#{bin}", "#{dir}/prog.rb")
-        assert_equal EXPECTED + extra_out, out
+      omit("SPINEL (a built spinel with fluxpinel), cc and PICORUBY_ROOT are required") unless PicoRubyBuild.available? && Fixtures.fluxpinel?
+      dir = nil
+      capture_output do
+        dir = PicoRubyBuild.build(PicoRubyBuild.host_config(vm, %w[lively], dynamic: true)) { Fixtures.lively_dynamic_gem(_1) }
       end
+      extra, extra_out = EXTRAS.fetch(vm)
+      assert_equal EXPECTED + extra_out, PicoRubyBuild.run(vm, dir, %w[lively], PROGRAM + extra)
     end
   end
 end

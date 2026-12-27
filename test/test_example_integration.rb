@@ -1,107 +1,77 @@
 require "test_helper"
+require "picoruby_build"
 
 class TestExampleIntegration < Test::Unit::TestCase
-  ROOT = ENV.fetch("PICORUBY_ROOT", "")
   EXAMPLE = File.expand_path("../examples/accumulator", __dir__)
   ENTRIES = %w[Acc.add Acc.at Acc.label Acc.reset].freeze
   PROG_OUT = "slot 0: 3.0|3.0|TypeError: can't convert nil into Float|0.0\n"
   MAIN_OUT = "sum 100000.0 bad 0\npast the end 1 TypeError\n"
   BOARD = %w[-mcpu=cortex-a9 -marm -ffunction-sections -fdata-sections].freeze
 
-  VMS = {
-    mruby: ["picoruby", <<~RB],
-      conf.cc.defines << "MRB_INT64"
-      conf.cc.defines << "MRB_NO_BOXING"
-      conf.cc.defines << "MRB_UTF8_STRING"
+  BOARD_CONFIG = <<~RUBY.freeze
+    MRuby::CrossBuild.new("board") do |conf|
+      conf.toolchain("gcc")
+      conf.cc.command = "arm-none-eabi-gcc"
+      conf.linker.command = "arm-none-eabi-ld"
+      conf.archiver.command = "arm-none-eabi-ar"
+      conf.cc.host_command = "cc"
+      conf.cc.flags.concat(#{BOARD.inspect})
+      conf.cc.defines.concat(%w[MRB_INT32 MRB_WORD_BOXING MRB_32BIT MRB_UTF8_STRING])
       conf.picoruby(alloc_estalloc: false)
-      conf.gembox "minimum"
-      conf.gem core: "picoruby-bin-picoruby"
-    RB
-    mrubyc: ["femtoruby", <<~RB],
-      conf.cc.defines << "PICORB_INT64"
-      conf.cc.defines << "MRBC_TICK_UNIT=4"
-      conf.cc.defines << "MRBC_TIMESLICE_TICK_COUNT=3"
-      conf.cc.defines << "MRBC_USE_STRING_UTF8"
-      conf.femtoruby
-      conf.gembox "minimum"
-      conf.gem core: "picoruby-require"
-    RB
-  }.freeze
+      #{PicoRubyBuild.gem_line("acc")}
+    end
+  RUBY
 
   def setup
-    omit("spinel, cc and PICORUBY_ROOT are required") if Fixtures.spinel.empty? || Fixtures.which("cc").empty? || !File.exist?(File.join(ROOT, "Rakefile"))
+    omit("spinel, cc and PICORUBY_ROOT are required") unless PicoRubyBuild.available?
   end
 
-  VMS.each do |vm, (bin, config)|
+  %i[mruby mrubyc].each do |vm|
     define_method("test_the_example_runs_on_#{vm}") do
-      Dir.mktmpdir do |dir|
-        gem = generate(dir)
-        build(dir, <<~RB)
-          MRuby::Build.new do |conf|
-            conf.toolchain
-            conf.cc.defines << "PICORB_PLATFORM_POSIX"
-          #{config.gsub(/^/, '  ')}  conf.gem gemdir: #{gem.inspect}
-          end
-        RB
-        File.write("#{dir}/prog.rb", (vm == :mrubyc ? %(require "acc"\n) : "") + File.read("#{EXAMPLE}/prog.rb"))
-        out, = Open3.capture2e("#{dir}/build/host/bin/#{bin}", "#{dir}/prog.rb")
-        assert_equal PROG_OUT, out
-        next unless vm == :mruby
-        built = "#{dir}/build/host/mrbgems/picoruby-acc"
-        libs = RbConfig::CONFIG["host_os"].include?("linux") ? %w[-lm -lcrypt] : %w[-lm]
-        link("cc", "-O1", "-I#{built}/gen/include", "#{EXAMPLE}/main.c", "#{dir}/build/host/lib/libmruby.a", *libs, "-o", "#{dir}/main")
-        assert_runs(["#{dir}/main"])
-      end
+      dir = build(PicoRubyBuild.host_config(vm, %w[acc]))
+      assert_equal PROG_OUT, PicoRubyBuild.run(vm, dir, %w[acc], File.read("#{EXAMPLE}/prog.rb"))
+    end
+  end
+
+  def test_c_calls_the_example_through_its_typed_entries
+    dir = build(PicoRubyBuild.host_config(:mruby, %w[acc]))
+    libs = RbConfig::CONFIG["host_os"].include?("linux") ? %w[-lm -lcrypt] : %w[-lm]
+    link("cc", "-O1", "-I#{dir}/build/host/mrbgems/picoruby-acc/gen/include", "#{EXAMPLE}/main.c", "#{dir}/build/host/lib/libmruby.a", *libs) do |main|
+      assert_runs([main])
     end
   end
 
   def test_the_example_runs_on_a_newlib_board
     omit("arm-none-eabi-gcc is required") if Fixtures.which("arm-none-eabi-gcc").empty?
-    Dir.mktmpdir do |dir|
-      gem = generate(dir)
-      build(dir, <<~RB)
-        MRuby::CrossBuild.new("board") do |conf|
-          conf.toolchain("gcc")
-          conf.cc.command = "arm-none-eabi-gcc"
-          conf.linker.command = "arm-none-eabi-ld"
-          conf.archiver.command = "arm-none-eabi-ar"
-          conf.cc.host_command = "cc"
-          conf.cc.flags.concat(#{BOARD.inspect})
-          conf.cc.defines.concat(%w[MRB_INT32 MRB_WORD_BOXING MRB_32BIT MRB_UTF8_STRING])
-          conf.picoruby(alloc_estalloc: false)
-          conf.gem gemdir: #{gem.inspect}
-        end
-      RB
-      built = "#{dir}/build/board/mrbgems/picoruby-acc"
-      link("arm-none-eabi-gcc", *BOARD, "-Wl,--gc-sections", "--specs=rdimon.specs", "-Wl,-z,max-page-size=0x1000", "-I#{built}/gen/include", "#{EXAMPLE}/main.c",
-           "#{dir}/build/board/lib/libmruby.a", "-lc", "-lm", "-o", "#{dir}/main.elf")
+    dir = build(BOARD_CONFIG)
+    link("arm-none-eabi-gcc", *BOARD, "-Wl,--gc-sections", "--specs=rdimon.specs", "-Wl,-z,max-page-size=0x1000",
+         "-I#{dir}/build/board/mrbgems/picoruby-acc/gen/include", "#{EXAMPLE}/main.c", "#{dir}/build/board/lib/libmruby.a", "-lc", "-lm") do |main|
       omit("qemu-arm is required to run the board program") if Fixtures.which("qemu-arm").empty?
-      assert_runs(["qemu-arm", "#{dir}/main.elf"])
+      assert_runs(["qemu-arm", main])
     end
   end
 
-  # Writes the example's gem into +dir+.
+  # Builds PicoRuby with +config+ and the example's gem, and returns PicoRubyBuild.build's directory.
   #: (String) -> String
-  def generate(dir)
+  def build(config)
+    dir = nil
     capture_output do
-      SpinelMrbgem::CLI.run(["#{EXAMPLE}/kernel.rb", *ENTRIES, "-o", "acc", "-d", dir],
-                       spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
+      dir = PicoRubyBuild.build(config) do |tmp|
+        SpinelMrbgem::CLI.run(["#{EXAMPLE}/kernel.rb", *ENTRIES, "-o", "acc", "-d", tmp], spinel: SpinelMrbgem::Spinel.new(bin: Fixtures.spinel))
+      end
     end
-    File.join(dir, "picoruby-acc")
+    dir
   end
 
-  #: (String, String) -> void
-  def build(dir, config)
-    File.write("#{dir}/build.rb", config)
-    out, status = Open3.capture2e({ "MRUBY_CONFIG" => "#{dir}/build.rb", "MRUBY_BUILD_DIR" => "#{dir}/build" },
-                                  RbConfig.ruby, Gem.bin_path("rake", "rake"), "-j8", chdir: ROOT)
-    assert status.success?, out.lines.last(30).join
-  end
-
-  #: (*String) -> void
+  # Links +cmd+ into a program and gives its path to the block.
+  #: (*String) { (String) -> void } -> void
   def link(*cmd)
-    out, status = Open3.capture2e(*cmd)
-    assert status.success?, out
+    Dir.mktmpdir do |tmp|
+      main = File.join(tmp, "main")
+      out, status = Open3.capture2e(*cmd, "-o", main)
+      assert status.success?, out
+      yield main
+    end
   end
 
   # The C program calls the kernel through its typed entries and prints what it summed.

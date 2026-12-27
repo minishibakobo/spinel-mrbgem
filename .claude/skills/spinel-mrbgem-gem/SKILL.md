@@ -44,7 +44,7 @@ SPINEL=/path/to/spinel ruby /path/to/spinel-mrbgem/spinel-mrbgem.rb --gem GEM -d
 
 1. In the `MRuby::Build` block of the build config, add `conf.gem gemdir: "DIR/picoruby-NAME"`
    (absolute path). README "The gem" says what each VM needs. A project with no build config for the
-   host takes the one in `VMS` of `test/test_picoruby_integration.rb`.
+   host takes the one that `host_config` of spinel-mrbgem's `test/picoruby_build.rb` writes.
 2. Build in the PicoRuby checkout (`PICORUBY_ROOT`):
 
    ```sh

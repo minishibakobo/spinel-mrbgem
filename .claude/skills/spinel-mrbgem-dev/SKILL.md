@@ -5,20 +5,22 @@ description: Use when changing spinel-mrbgem itself (anything under lib/spinel_m
 
 # spinel-mrbgem-dev: change spinel-mrbgem and test it
 
-Change the file that owns the concern and its test file together. CLAUDE.md lists the files, the test
-split and the repo's rules.
+Change the file that owns the concern and its test file together. CLAUDE.md has the test split and the
+repo's rules.
 
 ## 1. Run the tests
 
-- **All**: `bundle install`, then `bundle exec rake test`.
+- **All**: `bundle install`, then `rake lint test`.
 - **One file**: `bundle exec ruby -Ilib -Itest test/test_glue.rb`.
 - **One test method**: add `-n test_method_name` to that command.
 
 The unit tests need no external tool. README's Development table lists what each integration test
 needs, and README "Requirements" the spinel it runs against. A test whose tool is missing is omitted,
-which is not a pass: list the omitted tests with `bundle exec rake test 2>&1 | tee test.log; grep '^Omission' test.log`.
+which is not a pass: list the omitted tests with `rake test 2>&1 | tee test.log; grep '^Omission' test.log`.
 CI has every tool, runs the omitted test once the change is pushed, and fails the run on an omission.
 Pushing is the user's decision.
+
+For the spinel of `spinel.pin`, `rake spinel:check_pin` builds it and runs the tests with it.
 
 To get PicoRuby at the commit CI uses:
 
@@ -42,7 +44,8 @@ A fixture rubygem lives in `test/fixtures/gem_home/`, laid out as `GEM_HOME` is.
    gem's directory by a constant, add a helper that runs `SpinelMrbgem::CLI.run(["--gem", ...], spinel:, gems:)`
    into a directory and returns `DIR/picoruby-<name with - as _>`, and for a gem of classes a helper that lists
    its `SpinelMrbgem::Klass` values, namespace and superclass first. `Fixtures::Gems` answers `find_by_name`
-   from its specs, so no gem is installed. Give a test of the new gem its own `Gems`.
+   from its specs, so no gem is installed. Give a test of the new gem its own `Gems`. For a PicoRuby build, add the gem to `run_gems` in
+   `test_picoruby_integration.rb`: one build for each VM holds every fixture gem.
 4. Test each stage where it lives: `test_rubygem.rb` (the reads of the spec), `test_cli.rb` (`CLI.run` with a
    stand-in spinel), `test_spinel_integration.rb` (the written gem), `test_picoruby_integration.rb` (a PicoRuby
    build on both VMs and a program run).

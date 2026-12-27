@@ -33,7 +33,7 @@ class TestSpinelIntegration < Test::Unit::TestCase
     assert_include lib.cflags, "-DHW_BOARD=3"
     assert_include lib.cflags, "-I#{File.expand_path('fixtures/hw', __dir__)}"
     assert_include lib.cflags, "-ffp-contract=off"
-    assert_equal ["sp_base64.c"], lib.sources.map { File.basename(_1) }
+    assert_equal(["sp_base64.c"], lib.sources.map { File.basename(_1) })
   end
 
   def test_a_board_compiler_makes_a_newlib_library
@@ -45,7 +45,7 @@ class TestSpinelIntegration < Test::Unit::TestCase
     assert File.file?(File.join(board.runtime_dir, "newlib", "sp_newlib.c"))
     assert_include board.defines, "SP_NO_DIRENT"
     assert_not_include host.defines, "SP_NO_DIRENT"
-    assert_equal ["-ffp-contract=off"], board.cflags
+    assert_equal ["-ffp-contract=off", "-fno-delete-null-pointer-checks"], board.cflags
     assert_equal ["m"], board.libs
   end
 
@@ -57,7 +57,7 @@ class TestSpinelIntegration < Test::Unit::TestCase
     native = File.expand_path("fixtures/native.rb", __dir__)
     files = @spinel.load_files(native)
     assert_equal native, files.first
-    assert_equal ["base64.rb"], files.drop(1).map { File.basename(_1) }
+    assert_equal(["base64.rb"], files.drop(1).map { File.basename(_1) })
   end
 
   def test_cli_writes_a_gem_that_holds_the_kernel_and_generates_at_build_time

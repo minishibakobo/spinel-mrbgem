@@ -20,14 +20,14 @@ class TestGlue < Test::Unit::TestCase
     c = SpinelMrbgem::Glue.source(lib)
     assert_include c, %(#include "calc_spinel.h")
     assert_include c, "int d = sp_native_callback_enter();\n  int raised = calc_spinel_try(body, ctx, &cls, &msg);\n  sp_native_callback_leave(d);\n  if (!raised) return 0;"
-    assert_include c, "sp_String * a0 = SP_STR_HDL(sp_str_from_bytes(c->s0, c->n0)); SP_GC_ROOT(a0);"
-    assert_include c, "c->ret = SP_STR_B(sp_Calc_s_greet(a0));\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;"
+    assert_include c, "sp_String * a0 = sp_String_new_shared(sp_str_from_bytes(c->s0, c->n0)); SP_GC_ROOT(a0);"
+    assert_include c, "c->ret = sp_String_cstr_nil(sp_Calc_s_greet(a0));\n  c->ret_len = c->ret ? sp_str_byte_len(c->ret) : 0;"
     assert_include c, "c->ret = sp_Calc_s_even_p(c->a0);"
   end
 
   def test_each_entry_has_its_rbs_signature
-    assert_equal ["(Integer, Integer) -> Integer", "(String) -> String", "(Integer) -> bool", "() -> nil"],
-                 lib.entries.map { SpinelMrbgem::Glue.signature(_1) }
+    assert_equal(["(Integer, Integer) -> Integer", "(String) -> String", "(Integer) -> bool", "() -> nil"],
+                 lib.entries.map { SpinelMrbgem::Glue.signature(_1) })
   end
 
   def test_a_maybe_nil_return_crosses_as_its_rbs_class
