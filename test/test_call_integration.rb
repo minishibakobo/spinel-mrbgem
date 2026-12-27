@@ -1,4 +1,5 @@
 require "test_helper"
+require "build_cache"
 
 class TestCallIntegration < Test::Unit::TestCase
   EXPECTED = <<~OUT
@@ -20,14 +21,17 @@ class TestCallIntegration < Test::Unit::TestCase
 
   def test_the_typed_entries_answer_plain_c_callers
     omit("spinel and cc are required") if Fixtures.spinel.empty? || Fixtures.which("cc").empty?
-    Dir.mktmpdir do |dir|
-      gen, = Fixtures.calc_tree(dir)
-      lib = RbConfig::CONFIG["host_os"].include?("linux") ? %w[-lm -lcrypt] : %w[-lm]
-      out, status = Open3.capture2e("cc", "-O1", "-w", "-I#{gen}/include", "-I#{gen}/src", "-DSP_INT_OVERFLOW_MODE_RAISE",
-                                    Fixtures::CALL_HOST, *Fixtures.runtime_sources(gen), *lib, "-o", "#{dir}/host")
-      assert status.success?, out
-      out, = Open3.capture2e("#{dir}/host")
-      assert_equal EXPECTED, out
+    libs = RbConfig::CONFIG["host_os"].include?("linux") ? "-lm -lcrypt" : "-lm"
+    dir = BuildCache.build(->(built) { BuildCache.run({}, "make", chdir: built) }) do |tmp|
+      Fixtures.calc_tree(tmp)
+      FileUtils.cp(Fixtures::CALL_HOST, tmp)
+      File.write("#{tmp}/Makefile", <<~MAKE)
+        CC = cc
+        CFLAGS = -O1 -w -Igen/include -Igen/src -DSP_INT_OVERFLOW_MODE_RAISE
+        host: call_host.o $(patsubst %.c,%.o,$(filter-out gen/src/binding.c,$(wildcard gen/src/*.c)))
+        \t$(CC) $^ #{libs} -o $@
+      MAKE
     end
+    assert_equal EXPECTED, Open3.capture2e("#{dir}/host").first
   end
 end

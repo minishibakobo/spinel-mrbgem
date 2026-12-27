@@ -5,6 +5,8 @@ require "rbconfig"
 require "shellwords"
 
 module SpinelMrbgem
+  # Writes and builds the gem of `--gem --dynamic`, whose rubygem runs under Fluxpinel, spinel's interpreter: the
+  # bridge class (Ruby), the host build of Fluxpinel that links PicoRuby and its entry, binding.c and mrbgem.rake.
   module Dynamic
     module_function
 

@@ -1,6 +1,6 @@
 Rubicure::Girl.sleep_sec = 0
 p Precure.smile.title
-p Precure.smile.girls.map { |g| g.precure_name }
+p(Precure.smile.girls.map { |g| g.precure_name })
 yayoi = Cure.peace
 p yayoi.name
 yayoi.transform!

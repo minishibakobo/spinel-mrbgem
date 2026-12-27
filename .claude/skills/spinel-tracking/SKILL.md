@@ -11,10 +11,11 @@ description: Use when checking whether spinel-mrbgem still tracks matz/spinel's 
 ## Procedure
 
 1. **Compare** `rake spinel:latest` with `spinel.pin`. When they match, tracking is current.
-2. **Verify** with `rake spinel:check_pin[<latest sha>]`. A failing run keeps its clone and prints the path.
+2. **Verify** with `rake spinel:check_pin[<latest sha>]`, with `PICORUBY_ROOT` set and the tools of README's Development
+   table present, so that no test is omitted. The clone stays in `.cache/spinel-<sha>/`.
 3. **When green**, run `rake spinel:bump_pin[<latest sha>]` and commit `spinel.pin`. The commit message
    names the spinel ref and any change it took to reach green.
-4. **When red**, read the kept clone's actual output before changing code:
+4. **When red**, read the output and the clone before changing code:
    - **A CLI flag or report line changed**: compare `spinel --help` and `spinel --print-build`
      with `Spinel#compile` and `Spinel#build_report` (`lib/spinel_mrbgem/spinel.rb`).
    - **An entry's C type is new**: compare the generated `<name>_spinel.h` with `TYPES`
@@ -38,7 +39,7 @@ description: Use when checking whether spinel-mrbgem still tracks matz/spinel's 
 
 `check_pin` runs every test whose tools are present, and omits the others. README's Development table
 lists the tools each test needs. `.github/workflows/test.yml` runs the omitted tests on every push; after
-the user pushes the commit that changes `spinel.pin`, read that run's result.
+the commit that changes `spinel.pin` is pushed, read that run's result.
 
 ## Downstream
 

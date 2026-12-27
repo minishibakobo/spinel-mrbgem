@@ -26,8 +26,8 @@ class TestGlue < Test::Unit::TestCase
   end
 
   def test_each_entry_has_its_rbs_signature
-    assert_equal ["(Integer, Integer) -> Integer", "(String) -> String", "(Integer) -> bool", "() -> nil"],
-                 lib.entries.map { SpinelMrbgem::Glue.signature(_1) }
+    assert_equal(["(Integer, Integer) -> Integer", "(String) -> String", "(Integer) -> bool", "() -> nil"],
+                 lib.entries.map { SpinelMrbgem::Glue.signature(_1) })
   end
 
   def test_a_maybe_nil_return_crosses_as_its_rbs_class

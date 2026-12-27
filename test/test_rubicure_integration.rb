@@ -1,67 +1,30 @@
 require "test_helper"
 require "bundler"
+require "picoruby_build"
 
 class TestRubicureIntegration < Test::Unit::TestCase
-  ROOT = ENV.fetch("PICORUBY_ROOT", "")
   EXAMPLE = File.expand_path("../examples/rubicure", __dir__)
   GEM_HOME = File.join(EXAMPLE, "gem_home")
-  ENUM_EXT = File.join(ROOT, "mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-enum-ext")
-
-  VMS = {
-    mruby: ["picoruby", <<~RB],
-      conf.cc.defines << "MRB_INT64"
-      conf.cc.defines << "MRB_NO_BOXING"
-      conf.cc.defines << "MRB_UTF8_STRING"
-      conf.picoruby(alloc_estalloc: false)
-      conf.gembox "minimum"
-      conf.gem core: "picoruby-bin-picoruby"
-      conf.gem gemdir: #{ENUM_EXT.inspect}
-    RB
-    mrubyc: ["femtoruby", <<~RB],
-      conf.cc.defines << "PICORB_INT64"
-      conf.cc.defines << "MRBC_TICK_UNIT=4"
-      conf.cc.defines << "MRBC_TIMESLICE_TICK_COUNT=3"
-      conf.cc.defines << "MRBC_USE_STRING_UTF8"
-      conf.femtoruby(alloc_libc: false)
-      conf.gembox "minimum"
-      conf.gem core: "picoruby-require"
-    RB
-  }.freeze
 
   def setup
-    omit("SPINEL (a built spinel with fluxpinel), cc, PICORUBY_ROOT and the gems of examples/rubicure in gem_home are required") if !Fixtures.fluxpinel? || Fixtures.which("cc").empty? ||
-                                                                                                         !File.exist?(File.join(ROOT, "Rakefile")) ||
-                                                                                                         !File.file?(File.join(GEM_HOME, "specifications/rubicure-4.2.3.gemspec"))
+    installed = File.file?(File.join(GEM_HOME, "specifications/rubicure-4.2.3.gemspec"))
+    return if PicoRubyBuild.available? && Fixtures.fluxpinel? && installed
+    omit("SPINEL (a built spinel with fluxpinel), cc, PICORUBY_ROOT and the gems of examples/rubicure in gem_home are required")
   end
 
-  VMS.each do |vm, (bin, config)|
+  { mruby: [%(conf.gem gemdir: #{PicoRubyBuild::ENUM_EXT.inspect})], mrubyc: [] }.each do |vm, lines|
     define_method("test_rubicure_runs_on_#{vm}") do
-      Dir.mktmpdir do |dir|
-        gem = generate(dir)
-        File.write("#{dir}/build.rb", <<~RB)
-          MRuby::Build.new do |conf|
-            conf.toolchain
-            conf.cc.defines << "PICORB_PLATFORM_POSIX"
-          #{config.gsub(/^/, '  ')}  conf.gem gemdir: #{gem.inspect}
-          end
-        RB
-        out, status = Open3.capture2e({ "MRUBY_CONFIG" => "#{dir}/build.rb", "MRUBY_BUILD_DIR" => "#{dir}/build", "SPINEL" => Fixtures.spinel },
-                                      RbConfig.ruby, Gem.bin_path("rake", "rake"), "-j8", chdir: ROOT)
-        assert status.success?, out.lines.last(30).join
-        File.write("#{dir}/prog.rb", (vm == :mrubyc ? %(require "rubicure"\n) : "") + File.read("#{EXAMPLE}/prog.rb"))
-        out, = Open3.capture3("#{dir}/build/host/bin/#{bin}", "#{dir}/prog.rb")
-        assert_equal File.read("#{EXAMPLE}/prog.out"), out
-      end
+      dir = PicoRubyBuild.build(PicoRubyBuild.host_config(vm, %w[rubicure], dynamic: true, lines:)) { generate(_1) }
+      out = PicoRubyBuild.run(vm, dir, %w[rubicure], File.read("#{EXAMPLE}/prog.rb"), stderr: false)
+      assert_equal File.read("#{EXAMPLE}/prog.out"), out
     end
   end
 
-  #: (String) -> String
+  #: (String) -> void
   def generate(dir)
-    out, status = Bundler.with_unbundled_env do
-      Open3.capture2e({ "GEM_HOME" => GEM_HOME, "GEM_PATH" => GEM_HOME, "SPINEL" => Fixtures.spinel },
-                      RbConfig.ruby, File.expand_path("../spinel-mrbgem.rb", __dir__), "--gem", "rubicure", "--dynamic", "-d", dir)
-    end
+    env = Bundler.unbundled_env.merge("GEM_HOME" => GEM_HOME, "GEM_PATH" => GEM_HOME, "SPINEL" => Fixtures.spinel)
+    out, status = Open3.capture2e(env, RbConfig.ruby, File.expand_path("../spinel-mrbgem.rb", __dir__), "--gem", "rubicure", "--dynamic", "-d", dir,
+                                  unsetenv_others: true)
     assert status.success?, out
-    File.join(dir, "picoruby-rubicure")
   end
 end

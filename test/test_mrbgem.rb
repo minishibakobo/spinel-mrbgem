@@ -131,8 +131,8 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal File.join(@tmp, "picoruby-calc"), dir
     assert_equal %w[kernel/calc.rb kernel/hw/hw.h kernel/hw/sub/regs.h kernel/lib/helper.rb mrbgem.rake mrblib/calc.rb spinel_mrbgem/spinel_mrbgem.rb],
                  files(dir).grep_v(%r{\Aspinel_mrbgem/spinel_mrbgem/})
-    assert_equal Dir[File.expand_path("../lib/spinel_mrbgem/*.rb", __dir__)].map { File.basename(_1) }.sort,
-                 files(dir).grep(%r{\Aspinel_mrbgem/spinel_mrbgem/}).map { File.basename(_1) }
+    assert_equal(Dir[File.expand_path("../lib/spinel_mrbgem/*.rb", __dir__)].map { File.basename(_1) }.sort,
+                 files(dir).grep(%r{\Aspinel_mrbgem/spinel_mrbgem/}).map { File.basename(_1) })
     assert_equal "module Calc\nend\nmodule Other\nend\n", File.read(File.join(dir, "mrblib/calc.rb"))
     assert_equal "", File.read(File.join(dir, "src/.keep"))
     rake = File.read(File.join(dir, "mrbgem.rake"))
@@ -223,7 +223,7 @@ class TestMrbgem < Test::Unit::TestCase
     sealed = File.join(spec.build_dir, "calc_sealed.o")
     assert_equal [sealed], spec.objs
     assert_equal objs.sort, Rake::Task[sealed].prerequisites
-    assert_false objs.any? { Rake::Task.task_defined?(_1) }
+    assert_false(objs.any? { Rake::Task.task_defined?(_1) })
     assert_equal [[:rules, File.join(spec.build_dir, "obj"), "#{gen}/src"]], spec.cc.runs
   end
 
