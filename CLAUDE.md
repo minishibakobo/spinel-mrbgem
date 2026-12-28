@@ -3,7 +3,8 @@
 spinel-mrbgem = spinelのライブラリ出力（`--ext-init` / `--ext-entry`）でcompileしたRuby kernelを、
 PicoRuby mrbgem（mruby VM / mruby/c VM両対応）に包む外部ツール。
 installed rubygemも`--gem`でkernelにでき、そのclassとmoduleがVMのclassとmoduleになる（spinelの`--ext-class`契約とkernelのbridge class越し）。
-kernelのplain C契約（型付きentry）も同じgemに入る。別のtoolは`lib/spinel_mrbgem`をRuby APIとして使い、
+kernelのplain C契約（型付きentry）も同じgemに入る。typed entryの契約、`Binding`、`Mrbgem.seal`は公開APIで、picoruby-multicoreとc-mrbgemが使う。変える時は両方で確かめる。
+別のtoolは`lib/spinel_mrbgem`をRuby APIとして使い、
 同じkernelの上に自分のCを組む（READMEの「The Ruby API」）。
 使い方とpicoruby-aotとの使い分けは`README.md`。
 
