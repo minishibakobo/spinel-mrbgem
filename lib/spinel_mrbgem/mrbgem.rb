@@ -8,6 +8,8 @@ module SpinelMrbgem
 
     PAIRED_MACHINE_FLAGS = %w[-target -arch -isysroot].freeze
 
+    UNGROUP = "--force-group-allocation".freeze
+
     RUNTIME = %w[*.c *.h *.inc regexp/*.c regexp/*.h regexp/*.inc regexp/shim/*.h].freeze
 
     # Writes `picoruby-<name>/` for +lib+, compiled from +kernel+, under +out_dir+ and returns its path.
@@ -143,9 +145,11 @@ module SpinelMrbgem
       [*vm, "#{n}_init", "#{n}_error_class", "#{n}_error_message", *lib.entries.map { "#{n}_#{_1.func}" }]
     end
 
-    # Links +objs+ with +build+'s C compiler and machine flags into the relocatable object +out+, in
-    # which every symbol but +names+ is local: Apple's linker hides the rest through
-    # `-exported_symbols_list`, and elsewhere the compiler's objcopy keeps only +names+ global.
+    # Links +objs+, objects and static libraries, with +build+'s C compiler and machine flags into the
+    # relocatable object +out+, in which every symbol but +names+ is local: Apple's linker hides the rest
+    # through `-exported_symbols_list`, and elsewhere the compiler's objcopy keeps only +names+ global. Of a
+    # static library it holds the members that +objs+ reach. A GNU linker takes the C++ and Rust sections that
+    # several objects share out of their groups, so that each sealed object keeps its own.
     #: (untyped, String, Array[String], Array[String]) -> void
     def seal(build, out, objs, names)
       *wrapper, cc = build.cc.command.split
@@ -156,7 +160,8 @@ module SpinelMrbgem
         Rake::FileUtilsExt.sh(*cc, "-r", "-nostdlib", "-Wl,-exported_symbols_list,#{list}", "-o", out, *objs)
       else
         File.write(list, names.map { "#{_1}\n" }.join)
-        Rake::FileUtilsExt.sh(*cc, "-r", "-nostdlib", "-o", "#{out}.r", *objs)
+        ungroup = IO.popen([*cc, "-Wl,--help"], err: File::NULL, &:read).include?(UNGROUP) ? ["-Wl,#{UNGROUP}"] : []
+        Rake::FileUtilsExt.sh(*cc, "-r", "-nostdlib", *ungroup, "-o", "#{out}.r", *objs)
         Rake::FileUtilsExt.sh(cc[wrapper.size].sub(/(gcc|clang|cc)(-[\d.]+)?\z/, "objcopy"), "--keep-global-symbols=#{list}", "#{out}.r", out)
       end
     end

@@ -325,7 +325,10 @@ int calc_Calc_greet(const char *s0, size_t n0, const char **ret, size_t *ret_len
 
 ## The Ruby API
 
-Another tool builds its own C over a kernel with `lib/spinel_mrbgem`:
+Another tool builds its own C over a kernel with `lib/spinel_mrbgem`, or gives C of its own the binding that a
+kernel gets.
+
+A kernel:
 
 | Call | Gives |
 |---|---|
@@ -343,6 +346,29 @@ Another tool builds its own C over a kernel with `lib/spinel_mrbgem`:
 | `SpinelMrbgem::Proxy.bridge(classes, threads:)`, `SpinelMrbgem::Proxy.render(lib)` | the bridge class's Ruby source for a kernel, with the mailbox of a library that starts threads when `threads`, and `proxy.c`, the VM's classes over `lib.classes` |
 
 Each of `lib.entries` has `mod`, `name` and `func`; its typed entry is `<lib.name>_<func>`.
+
+### The typed entries
+
+The typed entries are plain C, and what calls them does not see what is behind them. `binding.c` calls them from the VM;
+[picoruby-multicore](https://github.com/minishibakobo/picoruby-multicore) calls them from another core.
+[c-mrbgem](https://github.com/minishibakobo/c-mrbgem) writes its own over a C library and takes the binding from here.
+
+| Call | Gives |
+|---|---|
+| `SpinelMrbgem::Entry.new(mod:, name:, cname:, ret:, params:)` | an entry `mod.name`: `cname` is `sp_<mod>_s_<suffix>`, and `ret` and `params` are keys of `SpinelMrbgem::TYPES` |
+| `SpinelMrbgem::Library.new(...)` | a library of `entries` named `name`. For the calls of this table the other members may be empty |
+| `SpinelMrbgem::Glue.header(lib)` | the header `spinel_mrbgem/<name>.h` that declares them |
+| `SpinelMrbgem::Glue.params(entry)` | the C parameters of an entry, such as `intptr_t a0, const char *s1, size_t n1, intptr_t *ret` |
+| `SpinelMrbgem::Binding.render(lib)` | `binding.c`: the entries as module methods of mruby or mruby/c |
+| `SpinelMrbgem::Mrbgem.exports(lib, mrubyc:)` | the global symbols of a gem that holds `binding.c` and the entries |
+| `SpinelMrbgem::Mrbgem.seal(build, out, objs, names)` | the object `out`, linked from the objects and static libraries `objs`, whose only global symbols are `names` |
+| `SpinelMrbgem::Mrbgem.sync(from, to)` | makes the directory `to` hold the files of `from`, and rewrites only what differs |
+
+What is behind the header defines `<name>_init`, which may be called again, `<name>_error_class`, `<name>_error_message`
+and the entries. An entry returns 0 and writes its result to `*ret`, or returns 1 after it has set the class and the
+message of the exception. A String comes as a pointer and a length, and is valid during the call; the byte after it can
+be read, and need not be NUL. A returned String is valid until the next call of an entry, and a `NULL` is `nil`. No entry
+calls the VM, and one copy of a library is called from one thread at a time.
 
 ## Boards with newlib
 
@@ -391,6 +417,7 @@ The integration tests run when their tools are present, and are omitted otherwis
 | Test | Needs |
 |---|---|
 | `test_spinel_integration.rb` | spinel (`SPINEL` or `PATH`); the board compiler test also `arm-none-eabi-gcc` |
+| `test_contract_integration.rb` | `cc`, `c++` |
 | `test_call_integration.rb` | spinel, `cc` |
 | `test_newlib_integration.rb` | spinel, `arm-none-eabi-gcc`; the board run also `qemu-arm` |
 | `test_picoruby_integration.rb` | spinel, `cc`, a PicoRuby checkout in `PICORUBY_ROOT` |
