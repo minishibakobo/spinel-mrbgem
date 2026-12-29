@@ -13,14 +13,18 @@ module SpinelMrbgem
     # a class or module for each of the gem's (Rubygem#classes), and with no entries the typed entries
     # are the gem's module methods (Rubygem#entries) less those spinel refuses for changing an argument
     # and those whose types cross no contract. The license is --license's, else the rubygem's, else
-    # MIT. +gems+ finds an installed gem's Gem::Specification by name.
+    # MIT. +gems+ finds an installed gem's Gem::Specification by name. Spinel builds the C extensions of the
+    # gem and of its dependencies, here and again in each build of the written gem.
     #: (Array[String], ?spinel: Spinel, ?gems: untyped) -> Integer
     def run(argv, spinel: Spinel.new, gems: Gem::Specification)
       opts = parse(argv)
       return dynamic(opts, spinel, rubygem(gems, opts[:gem])) if opts[:dynamic]
-      Dir.mktmpdir do |tmp|
-        tmp = File.realpath(tmp)
+      Dir.mktmpdir do |work|
+        work = File.realpath(work)
+        tmp = File.join(work, "kernel")
+        FileUtils.mkdir_p(tmp)
         gem = opts[:gem] && rubygem(gems, opts[:gem])
+        extensions = gem ? spinel.extensions(gem.extensions, cache: File.join(work, "cext")) : Extensions::NONE
         classes = gem ? gem.classes : []
         kernels = opts[:kernels]
         kernel = if gem
@@ -35,18 +39,18 @@ module SpinelMrbgem
                    else kernels.map { File.dirname(File.expand_path(_1)) }.uniq
                    end
         rbs = stage([*gem&.sigs, *opts[:rbs]], File.join(tmp, "sig"))
-        if !classes.empty? && spinel.threads?(kernel, name: opts[:name], classes:, includes:, rbs:)
+        if !classes.empty? && spinel.threads?(kernel, name: opts[:name], classes:, includes:, rbs:, extensions:)
           File.write(kernel, kernel_source(gem, classes, threads: true))
         end
         auto = opts[:entries].empty?
         entries = auto ? gem.entries : opts[:entries]
         raise Error, "#{gem.spec.full_name} defines no class, module or module method in its own files" if entries.empty? && classes.empty?
-        lib = compile(spinel, kernel, entries, auto, name: opts[:name], includes:, rbs:, classes:)
+        lib = compile(spinel, kernel, entries, auto, name: opts[:name], includes:, rbs:, classes:, extensions:)
         lib = carried(lib, gem) if auto
         puts "classes: #{classes.map(&:path).join(' ')}" unless classes.empty?
         Dir.mktmpdir { |t| Mrbgem.generate(lib, t) }
         license = opts[:license] || gem&.spec&.license || "MIT"
-        dir = Mrbgem.write(lib, kernel, opts[:out_dir], spinel:, license:, includes:, rbs:)
+        dir = Mrbgem.write(lib, kernel, opts[:out_dir], spinel:, license:, includes:, rbs:, extensions:)
         puts "wrote #{dir} (#{lib.entries.length} entries)"
       end
       0

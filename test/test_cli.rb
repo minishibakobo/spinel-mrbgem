@@ -58,6 +58,8 @@ class TestCLI < Test::Unit::TestCase
   class BoxedSpinel
     attr_reader :entries
 
+    def extensions(_dirs, **) = SpinelMrbgem::Extensions::NONE
+
     def threads?(_kernel, **) = false
 
     def compile(_kernel, entries, **)

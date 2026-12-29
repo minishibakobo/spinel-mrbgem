@@ -24,12 +24,14 @@ class TestMrbgem < Test::Unit::TestCase
       @files = files
     end
 
-    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil, classes: [])
+    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil, classes: [], extensions: nil)
       @compiled = [kernel, entries, name, cc]
       @roots = [includes, rbs]
       @classes = classes
       @lib
     end
+
+    def extensions(_dirs, **) = SpinelMrbgem::Extensions::NONE
 
     def load_files(_kernel, includes: [])
       @roots = [includes, nil]

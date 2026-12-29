@@ -23,7 +23,7 @@ module SpinelMrbgem
 
     WALK = <<~'RUBY'.freeze
       feature, *roots = ARGV
-      own = ->(loc) { loc && File.file?(loc[0]) && roots.any? { File.realpath(loc[0]).start_with?("#{_1}/") } }
+      own = ->(loc) { loc && loc[0] && File.file?(loc[0]) && roots.any? { File.realpath(loc[0]).start_with?("#{_1}/") } }
       before = Object.constants
       require feature
       found = {}
@@ -76,13 +76,21 @@ module SpinelMrbgem
     #: () -> Array[String]
     def includes = specs.flat_map(&:full_require_paths).select { File.directory?(_1) }.uniq
 
-    # The feature `require` loads the gem by: its name, or its name with each `-` as `/`.
+    # The feature `require` loads the gem by: its name, or its name with each `-` as `/`, whichever has a
+    # Ruby file or else a C extension.
     #: () -> String
     def feature
       names = [spec.name, spec.name.tr("-", "/")].uniq
       paths = spec.full_require_paths
-      names.find { |n| paths.any? { File.file?(File.join(_1, "#{n}.rb")) } } or
-        raise Error, "#{spec.full_name} has none of #{names.map { "#{_1}.rb" }.join(', ')} in #{paths.join(', ')}"
+      files = ["rb", *(RbConfig::CONFIG["DLEXT"] unless spec.extensions.empty?)].flat_map { |ext| names.map { [_1, "#{_1}.#{ext}"] } }
+      files.find { |_, file| paths.any? { File.file?(File.join(_1, file)) } }&.first or
+        raise Error, "#{spec.full_name} has none of #{files.map(&:last).join(', ')} in #{paths.join(', ')}"
+    end
+
+    # The directory of the gem and of each dependency that has a C extension to build.
+    #: () -> Array[String]
+    def extensions
+      specs.reject { _1.extensions.empty? }.map(&:full_gem_path)
     end
 
     # The `sig/` directory of the gem and of each dependency that has one.
