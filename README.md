@@ -155,7 +155,9 @@ Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
 - **Classes**: each class and module defined in the gem's files that a constant reaches from a
   top-level module the `require` defines, with the same name, namespace and superclass. Their methods
   are the public methods spinel's `--ext-class` table lists, singleton and instance, `new` and the
-  `attr_*` methods among them; a method takes optional arguments and keywords as in the gem.
+  `attr_*` methods among them, and through the bridge each alias, each method C defines and each singleton method of
+  `class << self`; a method takes optional arguments and keywords as in the gem. Other constants of the gem
+  are not in the VM.
 - **Values**: `nil`, `true`, `false`, Integer, Float, Symbol and String cross as themselves, Array and
   Hash element by element, and an object of a class of the gem as that object. A String argument the
   method changes in place is changed in the caller too.
@@ -186,8 +188,7 @@ Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
   contract. spinel types them from the `sig/` of the gem and of its dependencies, and from each
   `--rbs DIR`.
 - **Defaults**: `-o` is the gem's name with each `-` as `_`, and `--license` is the gem's license.
-
-- **Builtin classes**: a public method the gem defines on `String`, `Symbol`, `Integer`, `Float`, `Array`, `Hash`,
+- **Builtin classes**: a public method, of a name that is no operator, that the gem defines on `String`, `Symbol`, `Integer`, `Float`, `Array`, `Hash`,
   `NilClass`, `TrueClass` or `FalseClass` is a method of the VM's class too (`" ".blank?`). A String that
   the method changes in place is changed in the caller. A method on any other builtin class or module, `Object`
   and `Kernel` among them, stays inside the gem.
