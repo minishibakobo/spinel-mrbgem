@@ -35,17 +35,18 @@ class TestRubygem < Test::Unit::TestCase
   end
 
   def test_names_the_methods_the_gem_adds_to_the_builtin_classes
-    ruby = "class String\n  def cut(a, b = 1, k: 2, &c) = self\n  def +(o) = o\n  private def hid = 1\nend\nclass NilClass\n  def blank? = true\nend\n"
+    ruby = "class String\n  def cut(a, b = 1, k: 2, &c) = self\n  def +(o) = o\n  private def hid = 1\nend\nclass NilClass\n  def blank? = true\nend\nclass Object\n  def shown = 1\nend\n"
     gem_of({ "lib/slab.rb" => ruby }) do |gem, _|
       assert_equal({ "NilClass" => [["blank?", []]], "String" => [["cut", %w[req opt key block]]] }, gem.reopened)
+      assert_equal %w[Object#shown String#+], gem.uncarried
       assert_empty gem.classes
     end
   end
 
   def test_names_the_methods_spinel_s_table_may_leave_out
-    ruby = "module Slab\n  class << self\n    def cut(a, b = 1) = a\n    private def hid = 1\n  end\n  def self.own(a = 1) = a\n  class Name < String\n    def ==(o) = true\n    attr_accessor :n\n  end\n  class Edge\n    def ==(o) = true\n    alias same? ==\n    def len = 1\n  end\nend\n"
+    ruby = "module Slab\n  class << self\n    def cut(a, b = 1) = a\n    def each_edge(a) = yield(a)\n    def full(a) = a\n    private def hid = 1\n  end\n  def self.own(a = 1) = a\n  class Name < String\n    def ==(o) = true\n    attr_accessor :n\n  end\n  class Edge\n    def ==(o) = true\n    alias same? ==\n    def len = 1\n  end\nend\n"
     gem_of({ "lib/slab.rb" => ruby }) do |gem, _|
-      assert_equal({ "Slab" => [["cut", %w[req opt]]] }, gem.unlisted("singleton"))
+      assert_equal({ "Slab" => [["cut", %w[req opt]], ["each_edge", ["req"]]] }, gem.unlisted("singleton"))
       assert_equal({ "Slab::Edge" => [["same?", ["req"]]], "Slab::Name" => [["==", ["req"]], ["n", []], ["n=", ["req"]]] }, gem.unlisted("instance"))
     end
   end

@@ -156,7 +156,7 @@ Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
   top-level module the `require` defines, with the same name, namespace and superclass. Their methods
   are the public methods spinel's `--ext-class` table lists, singleton and instance, `new` and the
   `attr_*` methods among them, and through the bridge each alias, each method C defines and each singleton method of
-  `class << self`; a method takes optional arguments and keywords as in the gem. Other constants of the gem
+  `class << self` with an optional argument, a keyword or a block; a method takes optional arguments and keywords as in the gem. Other constants of the gem
   are not in the VM.
 - **Values**: `nil`, `true`, `false`, Integer, Float, Symbol and String cross as themselves, Array and
   Hash element by element, and an object of a class of the gem as that object. A String argument the
@@ -191,7 +191,7 @@ Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
 - **Builtin classes**: a public method, of a name that is no operator, that the gem defines on `String`, `Symbol`, `Integer`, `Float`, `Array`, `Hash`,
   `NilClass`, `TrueClass` or `FalseClass` is a method of the VM's class too (`" ".blank?`). A String that
   the method changes in place is changed in the caller. A method on any other builtin class or module, `Object`
-  and `Kernel` among them, stays inside the gem.
+  and `Kernel` among them, stays inside the gem, and a warning names it.
 - **Classes under String**: an object of such a class (`BCrypt::Password`) answers the methods of the gem and, for
   any other method, those of the VM's String on its text, so `to_s` gives a String. The VM's class is no
   subclass of String: `is_a?(String)` is false, and a method that takes a String takes `password.to_s`. On
@@ -411,7 +411,7 @@ A kernel:
 | `SpinelMrbgem::Mrbgem.link(spec, lib, stub)` | the libraries and linker flags of `spec`'s build, and the newlib stub archive from the object `stub`, which the caller's compile rule builds from `dir/src/newlib/sp_newlib.c` |
 | `SpinelMrbgem::Glue.types(entry)`, `SpinelMrbgem::Glue.signature(entry)` | an entry's argument and return types, and its RBS method type such as `(Integer, Integer) -> Integer` |
 | `SpinelMrbgem::Glue.carries?(entry)` | whether each argument and the return of an entry cross the contract |
-| `SpinelMrbgem::Rubygem.new(spec)` | an installed gem: `includes` (its and its dependencies' require paths), `feature` (what `require` loads it by), `sigs` (their `sig/` directories), `entries` (its module methods, as `--gem` takes them), `classes` (its classes and modules), `reopened` (the methods it adds to builtin classes), `unlisted(kind)` (the methods the bridge calls because spinel's table may leave them out), `loaded` (the files CRuby loads for it) and `extensions` (the directories of the gems with a C extension) |
+| `SpinelMrbgem::Rubygem.new(spec)` | an installed gem: `includes` (its and its dependencies' require paths), `feature` (what `require` loads it by), `sigs` (their `sig/` directories), `entries` (its module methods, as `--gem` takes them), `classes` (its classes and modules), `reopened` and `uncarried` (the methods it adds to builtin classes, for the VM and left out of it), `unlisted(kind)` (the methods the bridge calls because spinel's table may leave them out), `loaded` (the files CRuby loads for it) and `extensions` (the directories of the gems with a C extension) |
 | `SpinelMrbgem::Proxy.bridge(classes, threads:, methods:)`, `SpinelMrbgem::Proxy.render(lib)` | the bridge class's Ruby source for a kernel, with the mailbox of a library that starts threads when `threads`, and `proxy.c`, the VM's classes over `lib.classes` |
 
 Each of `lib.entries` has `mod`, `name` and `func`; its typed entry is `<lib.name>_<func>`.

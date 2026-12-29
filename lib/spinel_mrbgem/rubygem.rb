@@ -77,6 +77,8 @@ module SpinelMrbgem
           text = kind == "instance" && mod <= String
           next unless name.match?(text ? plain_name : /\A[A-Za-z_]\w*[?!]?\z/) && (file.nil? || own.([file]))
           plain = file && lines[file][line - 1].match?(/\bdef\s+#{Regexp.escape(name.to_s)}/)
+          plain &&= !((mod.method_defined?(name) || mod.private_method_defined?(name)) && mod.instance_method(name).source_location == method.source_location)
+          plain &&= method.parameters.any? { |k, _| k != :req } || RubyVM::InstructionSequence.of(method)&.disasm&.include?("invokeblock")
           puts [mod.name, name, *method.parameters.map(&:first)].join(" ") if text || file.nil? || method.original_name != name || (kind == "singleton" && plain)
         end
       end
@@ -86,7 +88,8 @@ module SpinelMrbgem
       feature, *roots = ARGV
       own = ->(file) { file && File.file?(file) && roots.any? { File.realpath(file).start_with?("#{_1}/") } }
       values = [Array, FalseClass, Float, Hash, Integer, NilClass, String, Symbol, TrueClass]
-      methods = -> { values.flat_map { |k| k.public_instance_methods(false).map { [k, _1, k.instance_method(_1)] } } }
+      builtin = ObjectSpace.each_object(Module).select(&:name)
+      methods = -> { builtin.flat_map { |k| k.public_instance_methods(false).map { [k, _1, k.instance_method(_1)] } } }
       native = []
       Kernel.prepend(Module.new do
         define_method(:require) do |name|
@@ -100,8 +103,9 @@ module SpinelMrbgem
       held = methods.()
       require feature
       (methods.() - held).each do |k, name, method|
-        next unless name.match?(/\A[A-Za-z_]\w*[?!]?\z/) && (native.include?([k, name, method]) || own.(method.source_location&.first))
-        puts [k.name, name, *method.parameters.map(&:first)].join(" ")
+        next unless native.include?([k, name, method]) || own.(method.source_location&.first)
+        crosses = values.include?(k) && name.match?(/\A[A-Za-z_]\w*[?!]?\z/)
+        puts [crosses ? "+" : "-", k.name, name, *method.parameters.map(&:first)].join(" ")
       end
     RUBY
 
@@ -196,12 +200,20 @@ module SpinelMrbgem
     # gives them.
     #: () -> Hash[String, Array[[String, Array[String]]]]
     def reopened
-      table(ruby(REOPENED))
+      table(added.filter_map { _1.delete_prefix("+ ") if _1.start_with?("+") })
+    end
+
+    # The public methods the gem's own files define on any other class or module of Ruby, and those named by
+    # an operator, as `Object#name`. The VM does not get them.
+    #: () -> Array[String]
+    def uncarried
+      added.filter_map { _1.split.then { |_, owner, name| "#{owner}##{name}" } if _1.start_with?("-") }.sort
     end
 
     # The public methods of the gem's classes and modules, their singleton methods or their instance methods by
     # +kind+, that spinel's table may leave out: the ones C defines, each alias, the singleton methods of a
-    # plain `def`, as in `class << self`, and all instance methods of a class under String. For each class or module, as for #reopened.
+    # `def` in `class << self` with a parameter that is not required or a block, and all
+    # instance methods of a class under String. For each class or module, as for #reopened.
     #: (String) -> Hash[String, Array[[String, Array[String]]]]
     def unlisted(kind)
       table(ruby(UNLISTED, "autoload", kind))
@@ -226,6 +238,9 @@ module SpinelMrbgem
     end
 
     private
+
+    #: () -> Array[String]
+    def added = @added ||= ruby(REOPENED)
 
     #: (Array[String]) -> Hash[String, Array[[String, Array[String]]]]
     def table(lines)

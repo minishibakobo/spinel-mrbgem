@@ -28,6 +28,7 @@ module SpinelMrbgem
         gem = opts[:gem] && rubygem(gems, opts[:gem])
         extensions = gem ? spinel.extensions(gem.extensions, cache: File.join(work, "cext")) : Extensions::NONE
         methods = gem ? { "reopened" => gem.reopened, "singleton" => gem.unlisted("singleton"), "instance" => gem.unlisted("instance") } : {}
+        warn "left out #{gem.uncarried.join(', ')}: the VM gets no method a gem adds there" if gem&.uncarried&.any?
         added = methods.flat_map { |kind, table| table.map { |path, list| [Klass.new(path:, kind:, superclass: nil), list] } }.to_h
         classes = gem ? gem.classes(autoload: true) + added.keys : []
         methods = added.transform_keys(&:export)
