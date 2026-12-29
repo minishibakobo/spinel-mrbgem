@@ -43,10 +43,10 @@ class TestRubygem < Test::Unit::TestCase
   end
 
   def test_names_the_methods_spinel_s_table_may_leave_out
-    ruby = "module Slab\n  class << self\n    def cut(a, b = 1) = a\n    private def hid = 1\n  end\n  def self.own(a = 1) = a\n  class Edge\n    def ==(o) = true\n    alias same? ==\n    def len = 1\n  end\nend\n"
+    ruby = "module Slab\n  class << self\n    def cut(a, b = 1) = a\n    private def hid = 1\n  end\n  def self.own(a = 1) = a\n  class Name < String\n    def ==(o) = true\n    attr_accessor :n\n  end\n  class Edge\n    def ==(o) = true\n    alias same? ==\n    def len = 1\n  end\nend\n"
     gem_of({ "lib/slab.rb" => ruby }) do |gem, _|
       assert_equal({ "Slab" => [["cut", %w[req opt]]] }, gem.unlisted("singleton"))
-      assert_equal({ "Slab::Edge" => [["same?", ["req"]]] }, gem.unlisted("instance"))
+      assert_equal({ "Slab::Edge" => [["same?", ["req"]]], "Slab::Name" => [["==", ["req"]], ["n", []], ["n=", ["req"]]] }, gem.unlisted("instance"))
     end
   end
 

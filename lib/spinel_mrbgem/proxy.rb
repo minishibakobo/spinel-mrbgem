@@ -107,7 +107,8 @@ module SpinelMrbgem
         keywords = kinds.intersect?(%w[key keyreq keyrest])
         args = [*fixed, *("*rest" if rest), *("**keywords" if keywords), "&block"].join(", ")
         types = [(klass.kind == "reopened" && RECEIVERS[klass.path]) || "untyped", *fixed.map { "untyped" }, *("*untyped" if rest), *("**untyped" if keywords)].join(", ")
-        "  #: (#{types}) -> untyped\n  def self.#{name}(receiver, #{args})\n    receiver.#{name}(#{args})\n  end\n"
+        call = name.match?(/\A\w+=\z/) ? "receiver.#{name.delete_suffix("=")} = a0" : "receiver.#{name}(#{args})"
+        "  #: (#{types}) -> untyped\n  def self.#{name}(receiver, #{args})\n    #{call}\n  end\n"
       end
       "module #{klass.export}\n#{defs.join("\n")}end\n\n"
     end
@@ -299,6 +300,11 @@ module SpinelMrbgem
         for (int i = 0; i < SX_N; i++) if (sx_export[i] >= 0 && sx_cls_id[i] == cls_id) return i;
         return -1;
       }
+      static int sx_text_class(sp_RbVal v) {
+        if (v.tag != SP_TAG_OBJ || v.cls_id >= 0 || !v.v.p || !sp_bsub_cls_fn) return -1;
+        int i = sx_of_id(sp_bsub_cls_fn(v));
+        return i >= 0 && sx_text[i] ? i : -1;
+      }
       static void sx_setup(void *p) {
         (void)p;
         sx_bridge = sp_box_class(sp_#{BRIDGE}_s_it());
@@ -357,8 +363,9 @@ module SpinelMrbgem
           break;
         }
         case SP_TAG_OBJ: {
-          if (v.cls_id >= 0) {
-            int i = sx_of_id(v.cls_id);
+          int text = sx_text_class(v);
+          if (v.cls_id >= 0 || text >= 0) {
+            int i = text >= 0 ? text : sx_of_id(v.cls_id);
             if (i < 0) break;
             sp_int id = sx_b("keep", 1, &v).v.i;
             return mrb_obj_value(mrb_data_object_alloc(mrb, sx_vm[i], (void *)(intptr_t)id, &sx_type));
@@ -460,7 +467,7 @@ module SpinelMrbgem
           int own = sx_beside(i), singleton = sx_kind[i] == 's';
           sx_builtin[i] = sx_vm[own];
           for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) {
-            if (sx_has(own, singleton, m->name)) continue;
+            if (sx_has(own, singleton, m->name) && (singleton || !sx_text[own])) continue;
             if (singleton) mrb_define_class_method(mrb, sx_vm[own], m->name, sx_reopened, MRB_ARGS_ANY());
             else mrb_define_method(mrb, sx_vm[own], m->name, sx_reopened, MRB_ARGS_ANY());
           }
@@ -1212,7 +1219,7 @@ module SpinelMrbgem
           int own = sx_beside(i);
           sx_builtin[i] = sx_vm[own];
           for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++)
-            if (!sx_has(own, sx_kind[i] == 's', m->name)) mrbc_define_method(vm, sx_vm[own], m->name, sx_reopened);
+            if (!sx_has(own, sx_kind[i] == 's', m->name) || (sx_kind[i] == 'i' && sx_text[own])) mrbc_define_method(vm, sx_vm[own], m->name, sx_reopened);
           continue;
         }
       C
@@ -1332,8 +1339,9 @@ module SpinelMrbgem
           return r;
         }
         case SP_TAG_OBJ: {
-          if (v.cls_id >= 0) {
-            int i = sx_of_id(v.cls_id);
+          int text = sx_text_class(v);
+          if (v.cls_id >= 0 || text >= 0) {
+            int i = text >= 0 ? text : sx_of_id(v.cls_id);
             if (i < 0) break;
             r = mrbc_instance_new(vm, sx_vm[i], sizeof(sp_int));
             *(sp_int *)r.instance->data = sx_b("keep", 1, &v).v.i;

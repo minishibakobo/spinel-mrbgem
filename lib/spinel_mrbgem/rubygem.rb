@@ -64,7 +64,8 @@ module SpinelMrbgem
     RUBY
 
     UNLISTED = (WALK + <<~'RUBY').freeze
-      kind, = roots.shift
+      kind = roots.shift
+      plain_name = %r{\A[A-Za-z_]\w*[?!=]?\z|\A(?:\[\]=?|<=>|===?|=~|!~|<<|>>|<=|>=|\*\*|[-+*/%<>~^&|]|[+-]@)\z}
       lines = Hash.new { |h, file| h[file] = File.readlines(file) }
       found.each_key do |mod|
         next if mod.is_a?(Class) && mod <= Exception
@@ -73,9 +74,10 @@ module SpinelMrbgem
         holder.public_instance_methods(false).sort.each do |name|
           method = holder.instance_method(name)
           file, line = method.source_location
-          next unless name.match?(/\A[A-Za-z_]\w*[?!]?\z/) && (file.nil? || own.([file]))
+          text = kind == "instance" && mod <= String
+          next unless name.match?(text ? plain_name : /\A[A-Za-z_]\w*[?!]?\z/) && (file.nil? || own.([file]))
           plain = file && lines[file][line - 1].match?(/\bdef\s+#{Regexp.escape(name.to_s)}/)
-          puts [mod.name, name, *method.parameters.map(&:first)].join(" ") if file.nil? || method.original_name != name || (kind == "singleton" && plain)
+          puts [mod.name, name, *method.parameters.map(&:first)].join(" ") if text || file.nil? || method.original_name != name || (kind == "singleton" && plain)
         end
       end
     RUBY
@@ -198,8 +200,8 @@ module SpinelMrbgem
     end
 
     # The public methods of the gem's classes and modules, their singleton methods or their instance methods by
-    # +kind+, that spinel's table may leave out: the ones C defines, each alias, and the singleton methods of a
-    # plain `def`, as in `class << self`. For each class or module, as for #reopened.
+    # +kind+, that spinel's table may leave out: the ones C defines, each alias, the singleton methods of a
+    # plain `def`, as in `class << self`, and all instance methods of a class under String. For each class or module, as for #reopened.
     #: (String) -> Hash[String, Array[[String, Array[String]]]]
     def unlisted(kind)
       table(ruby(UNLISTED, "autoload", kind))
