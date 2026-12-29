@@ -14,7 +14,9 @@ module SpinelMrbgem
     # are the gem's module methods (Rubygem#entries) less those spinel refuses for changing an argument
     # and those whose types cross no contract. The license is --license's, else the rubygem's, else
     # MIT. +gems+ finds an installed gem's Gem::Specification by name. Spinel builds the C extensions of the
-    # gem and of its dependencies, here and again in each build of the written gem.
+    # gem and of its dependencies, here and again in each build of the written gem. The kernel first requires
+    # each file that CRuby loads for the gem and spinel does not find from the gem's own `require`, and the
+    # VM's builtin classes get the methods the gem adds to them (Rubygem#reopened).
     #: (Array[String], ?spinel: Spinel, ?gems: untyped) -> Integer
     def run(argv, spinel: Spinel.new, gems: Gem::Specification)
       opts = parse(argv)
@@ -25,10 +27,11 @@ module SpinelMrbgem
         FileUtils.mkdir_p(tmp)
         gem = opts[:gem] && rubygem(gems, opts[:gem])
         extensions = gem ? spinel.extensions(gem.extensions, cache: File.join(work, "cext")) : Extensions::NONE
-        classes = gem ? gem.classes : []
+        reopened = gem ? gem.reopened : {}
+        classes = gem ? gem.classes(autoload: true) + reopened.keys.map { Klass.new(path: _1, kind: "reopened", superclass: nil) } : []
         kernels = opts[:kernels]
         kernel = if gem
-                   File.join(tmp, "#{opts[:name]}.rb").tap { File.write(_1, kernel_source(gem, classes)) }
+                   File.join(tmp, "#{opts[:name]}.rb")
                  elsif kernels.one?
                    kernels.first
                  else
@@ -38,9 +41,15 @@ module SpinelMrbgem
                    elsif kernels.one? then []
                    else kernels.map { File.dirname(File.expand_path(_1)) }.uniq
                    end
+        if gem
+          File.write(kernel, "require #{gem.feature.inspect}\n")
+          found = spinel.load_files(kernel, includes: includes + extensions.includes).map { File.realpath(_1) }
+          features = [*gem.loaded.reject { found.include?(_2) }.map(&:first), gem.feature]
+          File.write(kernel, kernel_source(features, classes, reopened))
+        end
         rbs = stage([*gem&.sigs, *opts[:rbs]], File.join(tmp, "sig"))
         if !classes.empty? && spinel.threads?(kernel, name: opts[:name], classes:, includes:, rbs:, extensions:)
-          File.write(kernel, kernel_source(gem, classes, threads: true))
+          File.write(kernel, kernel_source(features, classes, reopened, threads: true))
         end
         auto = opts[:entries].empty?
         entries = auto ? gem.entries : opts[:entries]
@@ -110,11 +119,11 @@ module SpinelMrbgem
       dest
     end
 
-    # The kernel of +gem+: its `require` and, with +classes+, the bridge for them, with the mailbox when
-    # +threads+.
-    #: (Rubygem, Array[Klass], ?threads: bool) -> String
-    def kernel_source(gem, classes, threads: false)
-      ["require #{gem.feature.inspect}\n", *(Proxy.bridge(classes, threads:) unless classes.empty?)].join("\n")
+    # The kernel that requires each of +features+ and, with +classes+, holds the bridge for them and for
+    # the methods of +reopened+, with the mailbox when +threads+.
+    #: (Array[String], Array[Klass], Hash[String, Array[[String, Array[String]]]], ?threads: bool) -> String
+    def kernel_source(features, classes, reopened, threads: false)
+      [features.map { "require #{_1.inspect}\n" }.join, *(Proxy.bridge(classes, threads:, reopened:) unless classes.empty?)].join("\n")
     end
 
     # +lib+ with the entries whose types cross the contract, named on stdout. Each other entry is

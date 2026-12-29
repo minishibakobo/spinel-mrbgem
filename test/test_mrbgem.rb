@@ -17,7 +17,7 @@ class TestMrbgem < Test::Unit::TestCase
   end
 
   class FakeSpinel
-    attr_reader :compiled, :roots, :classes
+    attr_reader :compiled, :roots, :classes, :built
 
     def initialize(lib, files = [])
       @lib = lib
@@ -31,7 +31,10 @@ class TestMrbgem < Test::Unit::TestCase
       @lib
     end
 
-    def extensions(_dirs, **) = SpinelMrbgem::Extensions::NONE
+    def extensions(dirs, cache:, cc:)
+      @built = [dirs, cache, cc]
+      SpinelMrbgem::Extensions::NONE
+    end
 
     def load_files(_kernel, includes: [])
       @roots = [includes, nil]
@@ -87,6 +90,11 @@ class TestMrbgem < Test::Unit::TestCase
     dir = generate
     assert_equal %(#include "spinel/runtime.h"\n), File.read(File.join(dir, "src/sp_base64.c"))
     assert_equal %(#include "../sp_gc.h"\n#include <stdint.h>\n), File.read(File.join(dir, "src/spinel/runtime.h"))
+  end
+
+  def test_a_package_s_headers_come_with_its_source
+    File.write(File.join(@tmp, "packages/base64/sp_table.h"), "table")
+    assert_equal "table", File.read(File.join(generate, "src/sp_table.h"))
   end
 
   def test_a_newlib_library_gets_spinel_s_newlib_layer
@@ -227,6 +235,43 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal objs.sort, Rake::Task[sealed].prerequisites
     assert_false(objs.any? { Rake::Task.task_defined?(_1) })
     assert_equal [[:rules, File.join(spec.build_dir, "obj"), "#{gen}/src"]], spec.cc.runs
+  end
+
+  def extension_gem
+    dir = File.join(@tmp, "gems/chisel-1.0")
+    %w[lib/chisel.rb lib/chisel.bundle ext/chisel/extconf.rb ext/chisel/chisel.c ext/chisel/chisel.o ext/chisel/Makefile vendor/Makefile].each do |f|
+      FileUtils.mkdir_p(File.dirname(File.join(dir, f)))
+      File.write(File.join(dir, f), f)
+    end
+    load = File.join(@tmp, "cache/load")
+    archive = File.join(@tmp, "cache/extension.a")
+    FileUtils.mkdir_p(load)
+    [File.join(load, "chisel_ext.rb"), archive].each { File.write(_1, "built") }
+    SpinelMrbgem::Extensions.new(dirs: [dir], includes: [load], links: [archive])
+  end
+
+  def test_a_gem_holds_the_source_of_its_extensions_and_nothing_built
+    kernel, lib, = kernel_files
+    extensions = extension_gem
+    spinel = FakeSpinel.new(lib, [kernel, File.join(extensions.includes.first, "chisel_ext.rb")])
+    dir = SpinelMrbgem::Mrbgem.write(lib, kernel, @tmp, spinel:, extensions:)
+    assert_equal extensions.includes, spinel.roots.first
+    assert_equal %w[ext/chisel/chisel.c ext/chisel/extconf.rb lib/chisel.rb vendor/Makefile].map { "kernel/ext/chisel-1.0/#{_1}" }, files(dir).grep(%r{\Akernel/ext/})
+    assert_not_include files(dir).join(" "), "chisel_ext.rb"
+    assert_include File.read(File.join(dir, "mrbgem.rake")), %(name: "calc", extensions: [File.join(__dir__, "kernel/ext/chisel-1.0")])
+  end
+
+  def test_setup_seals_the_extensions_and_compiles_the_runtime_that_carries_them
+    FileUtils.mkdir_p(File.join(@tmp, "include/ruby"))
+    %w[ruby.h ruby/thread.h].each { File.write(File.join(@tmp, "include", _1), _1) }
+    spec = spec(build)
+    spinel = setup_gem(spec, @lib.with(defines: ["SP_CEXT"], archives: extension_gem.links), extensions: ["/g/kernel/ext/chisel-1.0"])
+    gen = File.join(spec.build_dir, "gen")
+    assert_equal [["/g/kernel/ext/chisel-1.0"], File.join(spec.build_dir, "cext"), "cc"], spinel.built
+    assert_equal %w[lib/ext0.a src/ruby.h src/ruby/thread.h], files(gen).grep(%r{ruby|\Alib/}).grep_v(/mruby/)
+    assert_equal File.join(gen, "lib/ext0.a"), Rake::Task[spec.objs.first].prerequisites.last
+    assert_include spec.cc.defines, "SP_CEXT"
+    assert_include spec.cc.flags, "-std=gnu11"
   end
 
   def test_setup_gives_spinel_the_machine_flags_of_the_build

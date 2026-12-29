@@ -54,7 +54,7 @@ module SpinelMrbgem
         FileUtils.cp_r(File.join(lib.runtime_dir, "..", "include", "."), src) if lib.cext?
         FileUtils.mkdir_p(File.join(tmp, "lib"))
         lib.archives.each_with_index { |f, i| FileUtils.cp(f, File.join(tmp, "lib", "ext#{i}.a")) }
-        lib.sources.each { |f| FileUtils.cp(f, src) }
+        lib.sources.each { |f| FileUtils.cp([f, *Dir[File.join(File.dirname(f), "*.h")]], src) }
         File.write(File.join(src, "#{lib.name}_spinel.c"), lib.kernel_c)
         File.write(File.join(src, "#{lib.name}_spinel.h"), lib.kernel_h)
         File.write(File.join(src, "#{lib.name}_glue.c"), Glue.source(lib))
@@ -214,12 +214,12 @@ module SpinelMrbgem
 
     # The defines, include paths and flags that compile the C +generate+ wrote into +gen+ for +lib+.
     # A newlib library's include paths start with the `newlib/` layer, and its flags force-include
-    # `sp_newlib_config.h`.
+    # `sp_newlib_config.h`. A library that loads C extensions compiles as C11.
     #: (Library, String) -> [Array[String], Array[String], Array[String]]
     def compile_flags(lib, gen)
       defines = lib.defines + lib.cflags.grep(/\A-D/).map { _1.delete_prefix("-D") }
       includes = lib.cflags.grep(/\A-I/).map { _1.delete_prefix("-I") } + ["#{gen}/src", "#{gen}/include"]
-      flags = lib.cflags.grep_v(/\A-[ID]/)
+      flags = lib.cflags.grep_v(/\A-[ID]/) + (lib.cext? ? ["-std=gnu11"] : [])
       return [defines, includes, flags] unless lib.newlib
       [defines, ["#{gen}/src/newlib", *includes], [*flags, "-include #{gen}/src/newlib/sp_newlib_config.h"]]
     end

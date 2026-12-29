@@ -12,8 +12,20 @@ module SpinelMrbgem
   end
 
   # A class or module of a rubygem that the VM gets a class or module for: its constant path, its
-  # kind (class, module or exception) and the path of its superclass.
-  Klass = Data.define(:path, :kind, :superclass)
+  # kind (class, module or exception) and the path of its superclass. The kind reopened is a builtin class
+  # of the VM that gets the methods the gem adds to it.
+  Klass = Data.define(:path, :kind, :superclass) do
+    # The constant spinel exports for it: the bridge's module of the methods for a reopened class, and none
+    # for an exception.
+    #: () -> String?
+    def export
+      case kind
+      when "exception" then nil
+      when "reopened" then "SpinelMrbgem#{path}"
+      else path
+      end
+    end
+  end
 
   # What spinel's library output gives for one kernel. +newlib+ is true when spinel built it for a
   # board whose C library is newlib, and then +runtime_dir+ holds spinel's `newlib/` header layer.
@@ -114,7 +126,7 @@ module SpinelMrbgem
     # The flags of the library +name+ that exports +entries+ and, through the bridge, +classes+.
     #: (String, Array[String], Array[Klass]) -> Array[String]
     def ext(name, entries, classes)
-      exported = classes.reject { _1.kind == "exception" }.map(&:path)
+      exported = classes.filter_map(&:export)
       bridge = classes.empty? ? [] : ["#{Proxy::BRIDGE}.it"]
       flags = ["--ext-init", "#{name}_spinel", "--ext-entry", [*entries, *bridge].join(",")]
       flags + (classes.empty? ? [] : ["--ext-class", [Proxy::BRIDGE, *exported].join(",")])
@@ -153,7 +165,8 @@ module SpinelMrbgem
 
     # Reads `--print-build` into the build settings. A report that lists the runtime's `newlib/`
     # directory sets +newlib+, and its `-include` of `newlib/sp_newlib_config.h` stays out of +cflags+.
-    # A runtime that carries +extensions+ (`libspinel_cext_rt.a`) adds the define `SP_CEXT`.
+    # A library directory that spinel names adds the `include` beside it to +cflags+. A runtime that carries
+    # +extensions+ (`libspinel_cext_rt.a`) adds the define `SP_CEXT`.
     #: (String, Extensions) -> { runtime_dir: String, defines: Array[String], cflags: Array[String], libs: Array[String], ldflags: Array[String], sources: Array[String], newlib: bool, archives: Array[String] }
     def build_report(text, extensions)
       lines = text.lines.map { |l| l.chomp.split(" ", 2) }
@@ -162,11 +175,12 @@ module SpinelMrbgem
       runtime_dir = File.dirname(runtime)
       newlib = File.join(runtime_dir, "newlib")
       libs, ldflags = values.("lib").partition { _1.start_with?("-l") }
+      headers = ldflags.grep(/\A-L.*\/lib\z/).map { File.join(File.dirname(_1.delete_prefix("-L")), "include") }.select { File.directory?(_1) }
       archives, objects = values.("link").partition { extensions.archive?(_1) }
       cext = File.basename(runtime).start_with?("libspinel_cext_rt")
       { runtime_dir:,
         defines: values.("define").map { _1.delete_prefix("-D") } + (cext ? ["SP_CEXT"] : []),
-        cflags: values.("cflag") - ["-include #{newlib}/sp_newlib_config.h"],
+        cflags: values.("cflag") - ["-include #{newlib}/sp_newlib_config.h"] + headers.map { "-I#{_1}" },
         libs: libs.map { _1.delete_prefix("-l") },
         ldflags: ldflags + extensions.ldflags,
         sources: objects.map { source_of(_1) },

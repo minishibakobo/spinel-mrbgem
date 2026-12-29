@@ -22,30 +22,67 @@ module SpinelMrbgem
     RUBY
 
     WALK = <<~'RUBY'.freeze
-      feature, *roots = ARGV
+      feature, autoload, *roots = ARGV
       own = ->(loc) { loc && loc[0] && File.file?(loc[0]) && roots.any? { File.realpath(loc[0]).start_with?("#{_1}/") } }
       before = Object.constants
       require feature
       found = {}
-      walk = lambda do |mod|
+      seen = {}
+      walk = lambda do |mod, kept|
+        seen[mod] = true
         found[mod] = true
         mod.constants(false).sort.each do |c|
-          next if mod.autoload?(c) || !own.(mod.const_source_location(c))
-          value = mod.const_get(c, false)
-          walk.(value) if value.is_a?(Module) && value.name == "#{mod.name}::#{c}"
+          loc = mod.const_source_location(c)
+          next if mod.autoload?(c) && !(autoload == "autoload" && own.(loc))
+          begin
+            value = mod.const_get(c, false)
+          rescue LoadError, NameError
+            next
+          end
+          next unless value.is_a?(Module) && value.name == "#{mod.name}::#{c}" && !seen[value]
+          kept = true if walk.(value, own.(mod.const_source_location(c)))
         end
+        found.delete(mod) unless kept
+        kept
       end
       (Object.constants - before).sort.each do |c|
         value = Object.const_get(c)
-        walk.(value) if value.is_a?(Module) && own.(Object.const_source_location(c))
+        walk.(value, own.(Object.const_source_location(c))) if value.is_a?(Module) && value.name == c.to_s && !seen[value]
       end
     RUBY
 
     CLASSES = (WALK + <<~'RUBY').freeze
       found.each_key do |mod|
         kind = !mod.is_a?(Class) ? "module" : mod <= Exception ? "exception" : "class"
-        sup = mod.is_a?(Class) && (found.key?(mod.superclass) || kind == "exception") ? mod.superclass.name : "-"
+        sup = mod.is_a?(Class) && (found.key?(mod.superclass) || kind == "exception" || mod.superclass == String) ? mod.superclass.name : "-"
         puts [mod.name, kind, sup].join(" ")
+      end
+    RUBY
+
+    LOADED = (WALK + <<~'RUBY').freeze
+      puts $LOADED_FEATURES.select { File.extname(_1) == ".rb" }
+    RUBY
+
+    REOPENED = <<~'RUBY'.freeze
+      feature, *roots = ARGV
+      own = ->(file) { file && File.file?(file) && roots.any? { File.realpath(file).start_with?("#{_1}/") } }
+      values = [Array, FalseClass, Float, Hash, Integer, NilClass, String, Symbol, TrueClass]
+      methods = -> { values.flat_map { |k| k.public_instance_methods(false).map { [k, _1, k.instance_method(_1)] } } }
+      native = []
+      Kernel.prepend(Module.new do
+        define_method(:require) do |name|
+          held = methods.()
+          loaded = super(name)
+          file = $LOADED_FEATURES.last
+          native.concat(methods.() - held) if loaded && File.extname(file) != ".rb" && own.(file)
+          loaded
+        end
+      end)
+      held = methods.()
+      require feature
+      (methods.() - held).each do |k, name, method|
+        next unless name.match?(/\A[A-Za-z_]\w*[?!]?\z/) && (native.include?([k, name, method]) || own.(method.source_location&.first))
+        puts [k.name, name, *method.parameters.map(&:first)].join(" ")
       end
     RUBY
 
@@ -105,10 +142,12 @@ module SpinelMrbgem
 
     # The classes and modules, defined in the gem's own files, that CRuby reaches by constant from
     # each top-level module the require defines; each namespace and superclass comes before what
-    # it holds or derives. An exception class names its superclass whether or not the gem defines it.
-    #: () -> Array[Klass]
-    def classes
-      list = ruby(CLASSES).map { |l| path, kind, sup = l.split(" "); Klass.new(path:, kind:, superclass: sup == "-" ? nil : sup) }
+    # it holds or derives. An exception class names its superclass whether or not the gem defines it, and so
+    # does a class of String. A module the gem shares with a dependency is among them when it holds one of the
+    # gem's. With +autoload+, CRuby also loads each constant the gem autoloads.
+    #: (?autoload: bool) -> Array[Klass]
+    def classes(autoload: false)
+      list = ruby(CLASSES, autoload ? "autoload" : "-").map { |l| path, kind, sup = l.split(" "); Klass.new(path:, kind:, superclass: sup == "-" ? nil : sup) }
       ordered = []
       place = lambda do |k|
         return if ordered.include?(k)
@@ -120,10 +159,31 @@ module SpinelMrbgem
       ordered
     end
 
+    # The feature of each Ruby file in +includes+ that CRuby loads for the gem and for each constant that it or a
+    # dependency autoloads, in the order in which CRuby finishes them, each with the file's path.
+    #: () -> Array[[String, String]]
+    def loaded
+      paths = includes.map { File.realpath(_1) }
+      roots = paths.map { "#{_1}/" }
+      ruby(LOADED, "autoload", own: paths).filter_map do |file|
+        path = File.realpath(file) if File.file?(file)
+        root = path && roots.find { path.start_with?(_1) }
+        [path.delete_prefix(root).delete_suffix(".rb"), path] if root
+      end
+    end
+
+    # The public methods the gem's own files, in Ruby or C, define on the builtin classes whose values cross to
+    # the VM: for each class, the name of each method and the kinds of its parameters as Method#parameters
+    # gives them.
+    #: () -> Hash[String, Array[[String, Array[String]]]]
+    def reopened
+      ruby(REOPENED).map(&:split).group_by(&:first).transform_values { |rows| rows.map { |_, name, *kinds| [name, kinds] } }
+    end
+
     #: () -> Hash[String, Array[Array[String]]]
     def members
       table = Hash.new { |h, k| h[k] = [[], []] }
-      ruby(MEMBERS).each do |line|
+      ruby(MEMBERS, "-").each do |line|
         path, kind, name = line.split(" ", 3)
         table[path][kind == "i" ? 0 : 1] << name
       end
@@ -140,11 +200,11 @@ module SpinelMrbgem
 
     private
 
-    # The lines +script+ prints when CRuby runs it on the gem's feature and its own require paths.
-    #: (String) -> Array[String]
-    def ruby(script)
-      own = spec.full_require_paths.select { File.directory?(_1) }.map { File.realpath(_1) }
-      out, err, status = Open3.capture3(RbConfig.ruby, *includes.flat_map { ["-I", _1] }, "-e", script, feature, *own)
+    # The lines +script+ prints when CRuby runs it on the gem's feature, +args+ and +own+, the require
+    # paths whose files it takes as the gem's: its own ones unless given.
+    #: (String, *String, ?own: Array[String]) -> Array[String]
+    def ruby(script, *args, own: spec.full_require_paths.select { File.directory?(_1) }.map { File.realpath(_1) })
+      out, err, status = Open3.capture3(RbConfig.ruby, *includes.flat_map { ["-I", _1] }, "-e", script, feature, *args, *own)
       raise Error, "ruby could not require #{feature}:\n#{err}" unless status.success?
       out.lines(chomp: true)
     end

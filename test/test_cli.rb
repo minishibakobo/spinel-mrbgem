@@ -62,6 +62,8 @@ class TestCLI < Test::Unit::TestCase
 
     def threads?(_kernel, **) = false
 
+    def load_files(_kernel, **) = []
+
     def compile(_kernel, entries, **)
       @entries = entries
       Fixtures.library(entries.map { Fixtures.entry(_1.split(".").last, "sp_RbVal", "sp_RbVal", mod: "TinyText") })
