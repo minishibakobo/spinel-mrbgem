@@ -45,4 +45,10 @@ class TestBinding < Test::Unit::TestCase
     assert_include c, %(  mrbc_class *m1 = sx_proxy_class(0);\n)
     assert_not_include render, "sx_proxy"
   end
+
+  def test_a_gem_of_classes_raises_its_own_exception_class_on_mrubyc
+    entry = Fixtures.entry("add", "sp_int", "sp_int")
+    assert_include SpinelMrbgem::Binding.render(Fixtures.library([entry], classes: Fixtures.tally_classes)), "mrbc_class *k = sx_proxy_error(cls);"
+    assert_include SpinelMrbgem::Binding.render(Fixtures.library([entry])), "mrbc_class *k = cls[0] ? mrbc_get_class_by_name(cls) : 0;"
+  end
 end

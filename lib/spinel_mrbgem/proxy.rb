@@ -1225,10 +1225,16 @@ module SpinelMrbgem
       C
 
       MRBC_STATIC_CALLS = <<~C.freeze
+        static void sx_object_call(mrbc_vm *vm, mrbc_value v[], int argc, const char *name) {
+          mrbc_method found;
+          if (mrbc_find_method(&found, MRBC_CLASS(Object), mrbc_str_to_symid(name)) && found.c_func) found.func(vm, v, argc);
+          else mrbc_raise(vm, MRBC_CLASS(NoMethodError), "undefined method");
+        }
         static void sx_reopened(mrbc_vm *vm, mrbc_value v[], int argc) {
           int singleton = v[0].tt == MRBC_TT_CLASS || v[0].tt == MRBC_TT_MODULE;
           for (mrbc_class *k = mrbc_find_class_by_object(&v[0]); k; k = k->super)
             for (int i = 0; i < SX_N; i++) if (sx_builtin[i] == k && singleton == (sx_kind[i] == 's') && sx_has(i, 1, mrbc_get_callee_name(vm))) { sx_send_at(vm, v, argc, 0, i + 1); return; }
+          sx_object_call(vm, v, argc, mrbc_get_callee_name(vm));
         }
         static void sx_text_get(void *p) {
           sx_call *c = (sx_call *)p;
@@ -1264,6 +1270,7 @@ module SpinelMrbgem
         static void sx_text_at(mrbc_vm *vm, mrbc_value v[], int argc, int first) {
           const char *name = first ? mrbc_symid_to_str((mrbc_sym)v[1].i) : mrbc_get_callee_name(vm);
           mrbc_value *a = &v[first + 1];
+          if (v[0].tt != MRBC_TT_OBJECT) { sx_object_call(vm, v, first + argc, name); return; }
           mrbc_method found;
           if (a[argc].tt == MRBC_TT_PROC || a[argc].tt == MRBC_TT_HASH) {
             mrbc_raise(vm, MRBC_CLASS(NotImplementedError), "spinel-mrbgem passes no block and no keyword to a String's method on mruby/c");
@@ -1592,6 +1599,7 @@ module SpinelMrbgem
           #{dyn ? 'static void sx_missing(mrbc_vm *vm, mrbc_value v[], int argc) { sx_send_at(vm, v, argc - 1, 1, 0); }' : ''}
 
           mrbc_class *sx_proxy_class(int i) { return sx_vm[i]; }
+          mrbc_class *sx_proxy_error(const char *cls) { return sx_error(cls); }
 
           int sx_proxy_try(void (*body)(void *), void *ctx, const char **cls, const char **msg) {
             return #{try}(body, ctx, cls, msg);

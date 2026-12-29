@@ -159,15 +159,15 @@ module SpinelMrbgem
         <<~C
           #include <mrubyc.h>
 
+          #{lib.classes.empty? ? '' : "void sx_proxy_init(mrbc_vm *vm);\nmrbc_class *sx_proxy_class(int i);\nmrbc_class *sx_proxy_error(const char *cls);"}
           static void sx_raise(mrbc_vm *vm) {
             const char *cls = #{n}_error_class();
-            mrbc_class *k = cls[0] ? mrbc_get_class_by_name(cls) : 0;
+            mrbc_class *k = #{lib.classes.empty? ? 'cls[0] ? mrbc_get_class_by_name(cls) : 0' : 'sx_proxy_error(cls)'};
             char msg[128];
             strncpy(msg, #{n}_error_message(), sizeof msg - 1);
             msg[sizeof msg - 1] = 0;
             mrbc_raise(vm, k ? k : MRBC_CLASS(RuntimeError), msg);
           }
-          #{lib.classes.empty? ? '' : "void sx_proxy_init(mrbc_vm *vm);\nmrbc_class *sx_proxy_class(int i);"}
           #{lib.entries.map { cfunc(n, _1) }.join("\n")}
           void mrbc_#{n}_init(mrbc_vm *vm) {
             #{n}_init();
