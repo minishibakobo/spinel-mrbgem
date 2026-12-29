@@ -63,6 +63,23 @@ module SpinelMrbgem
       puts $LOADED_FEATURES.select { File.extname(_1) == ".rb" }
     RUBY
 
+    UNLISTED = (WALK + <<~'RUBY').freeze
+      kind, = roots.shift
+      lines = Hash.new { |h, file| h[file] = File.readlines(file) }
+      found.each_key do |mod|
+        next if mod.is_a?(Class) && mod <= Exception
+        next if kind == "instance" && !mod.is_a?(Class)
+        holder = kind == "instance" ? mod : mod.singleton_class
+        holder.public_instance_methods(false).sort.each do |name|
+          method = holder.instance_method(name)
+          file, line = method.source_location
+          next unless name.match?(/\A[A-Za-z_]\w*[?!]?\z/) && (file.nil? || own.([file]))
+          plain = file && lines[file][line - 1].match?(/\bdef\s+#{Regexp.escape(name.to_s)}/)
+          puts [mod.name, name, *method.parameters.map(&:first)].join(" ") if file.nil? || method.original_name != name || (kind == "singleton" && plain)
+        end
+      end
+    RUBY
+
     REOPENED = <<~'RUBY'.freeze
       feature, *roots = ARGV
       own = ->(file) { file && File.file?(file) && roots.any? { File.realpath(file).start_with?("#{_1}/") } }
@@ -177,7 +194,15 @@ module SpinelMrbgem
     # gives them.
     #: () -> Hash[String, Array[[String, Array[String]]]]
     def reopened
-      ruby(REOPENED).map(&:split).group_by(&:first).transform_values { |rows| rows.map { |_, name, *kinds| [name, kinds] } }
+      table(ruby(REOPENED))
+    end
+
+    # The public methods of the gem's classes and modules, their singleton methods or their instance methods by
+    # +kind+, that spinel's table may leave out: the ones C defines, each alias, and the singleton methods of a
+    # plain `def`, as in `class << self`. For each class or module, as for #reopened.
+    #: (String) -> Hash[String, Array[[String, Array[String]]]]
+    def unlisted(kind)
+      table(ruby(UNLISTED, "autoload", kind))
     end
 
     #: () -> Hash[String, Array[Array[String]]]
@@ -199,6 +224,11 @@ module SpinelMrbgem
     end
 
     private
+
+    #: (Array[String]) -> Hash[String, Array[[String, Array[String]]]]
+    def table(lines)
+      lines.map(&:split).group_by(&:first).transform_values { |rows| rows.map { |_, name, *kinds| [name, kinds] } }
+    end
 
     # The lines +script+ prints when CRuby runs it on the gem's feature, +args+ and +own+, the require
     # paths whose files it takes as the gem's: its own ones unless given.

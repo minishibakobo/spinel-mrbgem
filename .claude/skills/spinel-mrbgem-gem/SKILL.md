@@ -23,6 +23,8 @@ Leave the gem's files unmodified throughout.
      spinel's Integer cannot hold. Through the classes it raises `TypeError` at the call; for a result,
      after the gem's method ran. A typed entry raises `RangeError` for that Integer, and its Integer
      parameter takes an Integer only (README "Errors").
+   - The program passes an object of a class of its own into `GEM`, or calls a method that `GEM` adds to a builtin
+     class README "Builtin classes" does not list.
    - A call takes more than `Proxy::MAXARGS` arguments (`ArgumentError`).
    - A call passes a block on mruby/c (README "Blocks").
 
@@ -38,6 +40,8 @@ SPINEL=/path/to/spinel ruby /path/to/spinel-mrbgem/spinel-mrbgem.rb --gem GEM -d
 - stdout has `classes:` and `entries:` lines and a `wrote DIR/picoruby-NAME` line. A warning on stderr
   names a module method left out of the typed entries; the gem is written. Give its signature with
   `--rbs DIR` when the program needs it typed.
+- A gem with a C extension takes no option: README "A rubygem with a C extension" says what the build needs.
+  "spinel cannot build the C extension of" names the gem and spinel's reason.
 - An error ends with exit status 1. Report its message and stop.
 
 ## 3. Build PicoRuby with it

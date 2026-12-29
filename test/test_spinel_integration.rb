@@ -116,6 +116,23 @@ class TestSpinelIntegration < Test::Unit::TestCase
     end
   end
 
+  def test_an_extension_spinel_cannot_build_stops_with_the_reason
+    gems = Fixtures::Gems.new([Gem::Specification.load(File.join(Fixtures::GEM_HOME, "specifications/stubborn-0.1.0.gemspec"))])
+    Dir.mktmpdir do |dir|
+      error = assert_raise(SpinelMrbgem::Error) { SpinelMrbgem::CLI.run(["--gem", "stubborn", "-d", dir], spinel: @spinel, gems:) }
+      assert_equal "spinel cannot build the C extension of stubborn-0.1.0:\nspin cext: rb_to_id: runtime-computed method IDs are unsupported\n", error.message
+      assert_empty Dir.children(dir)
+    end
+  end
+
+  def test_an_extension_for_a_board_stops_with_the_compiler
+    omit("arm-none-eabi-gcc is required") if Fixtures.which("arm-none-eabi-gcc").empty?
+    Dir.mktmpdir do |dir|
+      error = assert_raise(SpinelMrbgem::Error) { @spinel.extensions([File.join(Fixtures::GEM_HOME, "gems/stubborn-0.1.0")], cache: dir, cc: "arm-none-eabi-gcc") }
+      assert_match(/\Aspinel cannot build the C extension of stubborn-0.1.0 for arm-none-eabi-gcc:\n/, error.message)
+    end
+  end
+
   def test_generates_a_binding_with_every_entry_registered
     Dir.mktmpdir do |dir|
       _, lib = Fixtures.calc_tree(dir)

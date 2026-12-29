@@ -24,7 +24,7 @@ class TestMrbgem < Test::Unit::TestCase
       @files = files
     end
 
-    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil, classes: [], extensions: nil)
+    def compile(kernel, entries, name:, cc: nil, includes: [], rbs: nil, classes: [], **)
       @compiled = [kernel, entries, name, cc]
       @roots = [includes, rbs]
       @classes = classes
@@ -272,6 +272,13 @@ class TestMrbgem < Test::Unit::TestCase
     assert_equal File.join(gen, "lib/ext0.a"), Rake::Task[spec.objs.first].prerequisites.last
     assert_include spec.cc.defines, "SP_CEXT"
     assert_include spec.cc.flags, "-std=gnu11"
+  end
+
+  def test_setup_refuses_extensions_in_a_build_that_replaces_libc_s_allocation
+    host = build
+    host.cc.defines << "PICORB_ALLOC_ESTALLOC"
+    error = assert_raise(SpinelMrbgem::Error) { setup_gem(spec(host), extensions: ["/g/kernel/ext/chisel-1.0"]) }
+    assert_match(/\Aa rubygem with a C extension needs libc's allocation: /, error.message)
   end
 
   def test_setup_gives_spinel_the_machine_flags_of_the_build

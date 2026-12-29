@@ -1,0 +1,30 @@
+"$2a$04$abcdefghijklmnopqrstuu2r9OfJnfCsdneAXAGHnS4UpFFP8WIrW"
+true
+false
+true
+4
+String
+60
+60
+"$2a$04$"
+true
+BCrypt::Password
+true
+true
+true
+[BCrypt::Errors::InvalidHash, "invalid hash"]
+NoMethodError
+true
+true
+false
+true
+false
+10
+2
+"c"
+[Reckon::Error, "parse error on value \"*\" (\"*\")"]
+GET /chat HTTP/1.1
+:connecting
+:open
+["hi", "you"]
+[9, 7, 15, 8, 14]

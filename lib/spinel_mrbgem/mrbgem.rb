@@ -139,11 +139,15 @@ module SpinelMrbgem
     # global symbols are #exports. Each gem so holds its own kernel and runtime, and a build links
     # several gems. +includes+ and +rbs+ are as for Spinel#compile, and +classes+ are the
     # `[path, kind, superclass]` of its +classes+. +extensions+ are the directories of the gems whose C
-    # extensions spinel builds, in cext/ of the gem's build directory.
+    # extensions spinel builds, in cext/ of the gem's build directory, and a build with them leaves libc's
+    # allocation alone.
     #: (untyped, kernel: String, entries: Array[String], name: String, ?includes: Array[String], ?rbs: String?, ?classes: Array[[String, String, String?]], ?extensions: Array[String], ?spinel: Spinel) -> void
     def setup(spec, kernel:, entries:, name:, includes: [], rbs: nil, classes: [], extensions: [], spinel: Spinel.new)
       build = spec.build
       cc = target_cc(build)
+      if !extensions.empty? && build.cc.defines.flatten.include?("PICORB_ALLOC_ESTALLOC")
+        raise Error, "a rubygem with a C extension needs libc's allocation: set conf.picoruby(alloc_estalloc: false) or conf.femtoruby(alloc_libc: false) in the build config"
+      end
       classes = classes.map { |path, kind, superclass| Klass.new(path:, kind:, superclass:) }
       extensions = spinel.extensions(extensions, cache: File.join(spec.build_dir, "cext"), cc:)
       lib = spinel.compile(kernel, entries, name:, cc:, includes:, rbs:, classes:, extensions:)

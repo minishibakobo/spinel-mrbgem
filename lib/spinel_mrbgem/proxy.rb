@@ -15,13 +15,14 @@ module SpinelMrbgem
     # also holds the mailbox: `call`, on the VM's thread, runs a job on a thread of the gem, the thread
     # whose block the VM's thread runs or else one thread that stands for the VM, and meanwhile runs each
     # block a thread of the gem sends with `ask`, which runs on the asking thread each job a call sends it.
-    # +reopened+ holds the methods of each reopened class (Rubygem#reopened), and a module for each of them
-    # calls the methods on its first argument.
-    #: (Array[Klass], ?threads: bool, ?reopened: Hash[String, Array[[String, Array[String]]]]) -> String
-    def bridge(classes, threads: false, reopened: {})
+    # +methods+ holds the methods of each class of the kinds reopened, singleton and instance by the
+    # constant spinel exports for it, and that module calls the methods on its first argument.
+    #: (Array[Klass], ?threads: bool, ?methods: Hash[String, Array[[String, Array[String]]]]) -> String
+    def bridge(classes, threads: false, methods: {})
       list = classes.filter_map(&:export).join(", ")
-      modules = classes.select { _1.kind == "reopened" }.map { reopening(_1, reopened.fetch(_1.path)) }
-      modules.join + <<~RUBY
+      modules = classes.select { methods.key?(_1.export) }.map { forwarding(_1, methods[_1.export]) }
+      text = classes.any? { text?(classes, _1) }
+      (text ? "class String\nend\n\n" : "") + modules.join + <<~RUBY
         class #{BRIDGE}
           @objs = {}
           @next = 0
@@ -32,7 +33,7 @@ module SpinelMrbgem
 
           def self.classes = [#{list}]
 
-        #{BOXES}#{TEXT if classes.any? { text?(classes, _1) }}#{threads ? MAILBOX : ''}end
+        #{BOXES}#{TEXT if text}#{threads ? MAILBOX : ''}end
       RUBY
     end
 
@@ -96,15 +97,16 @@ module SpinelMrbgem
 
     RECEIVERS = { "Array" => "Array[untyped]", "Float" => "Float", "Hash" => "Hash[untyped, untyped]", "Integer" => "Integer", "String" => "String" }.freeze
 
-    # The module through which the VM calls +methods+ of the builtin class +klass+.
+    # The module through which the VM calls +methods+ of +klass+, of the kind reopened, singleton or
+    # instance.
     #: (Klass, Array[[String, Array[String]]]) -> String
-    def reopening(klass, methods)
+    def forwarding(klass, methods)
       defs = methods.map do |name, kinds|
         fixed = Array.new(kinds.count("req")) { "a#{_1}" }
         rest = kinds.intersect?(%w[opt rest])
         keywords = kinds.intersect?(%w[key keyreq keyrest])
         args = [*fixed, *("*rest" if rest), *("**keywords" if keywords), "&block"].join(", ")
-        types = [RECEIVERS.fetch(klass.path, "untyped"), *fixed.map { "untyped" }, *("*untyped" if rest), *("**untyped" if keywords)].join(", ")
+        types = [(klass.kind == "reopened" && RECEIVERS[klass.path]) || "untyped", *fixed.map { "untyped" }, *("*untyped" if rest), *("**untyped" if keywords)].join(", ")
         "  #: (#{types}) -> untyped\n  def self.#{name}(receiver, #{args})\n    receiver.#{name}(#{args})\n  end\n"
       end
       "module #{klass.export}\n#{defs.join("\n")}end\n\n"
@@ -285,6 +287,14 @@ module SpinelMrbgem
     end
 
     STATIC_SETUP = <<~C.freeze
+      static int sx_beside(int i) {
+        for (int k = 0; k < i; k++) if (!strcmp(sx_path[k], sx_path[i])) return k;
+        return i;
+      }
+      static int sx_has(int i, int singleton, const char *name) {
+        for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) if (m->singleton == singleton && !strcmp(m->name, name)) return 1;
+        return 0;
+      }
       static int sx_of_id(int cls_id) {
         for (int i = 0; i < SX_N; i++) if (sx_export[i] >= 0 && sx_cls_id[i] == cls_id) return i;
         return -1;
@@ -446,14 +456,25 @@ module SpinelMrbgem
           for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) mrb_define_method(mrb, sx_builtin[i], m->name, sx_reopened, MRB_ARGS_ANY());
           continue;
         }
+        if (sx_kind[i] == 's' || sx_kind[i] == 'i') {
+          int own = sx_beside(i), singleton = sx_kind[i] == 's';
+          sx_builtin[i] = sx_vm[own];
+          for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) {
+            if (sx_has(own, singleton, m->name)) continue;
+            if (singleton) mrb_define_class_method(mrb, sx_vm[own], m->name, sx_reopened, MRB_ARGS_ANY());
+            else mrb_define_method(mrb, sx_vm[own], m->name, sx_reopened, MRB_ARGS_ANY());
+          }
+          continue;
+        }
       C
 
       STATIC_CALLS = <<~C.freeze
         static mrb_value sx_reopened(mrb_state *mrb, mrb_value self) {
           sx_call c;
           sx_call_args(mrb, self, &c);
-          for (struct RClass *k = mrb_class(mrb, self); k && !c.reopened; k = k->super)
-            for (int i = 0; i < SX_N; i++) if (sx_builtin[i] == k) c.reopened = i + 1;
+          int singleton = mrb_class_p(self) || mrb_module_p(self);
+          for (struct RClass *k = singleton ? mrb_class_ptr(self) : mrb_class(mrb, self); k && !c.reopened; k = k->super)
+            for (int i = 0; i < SX_N; i++) if (sx_builtin[i] == k && singleton == (sx_kind[i] == 's') && sx_has(i, 1, mrb_sym_name(mrb, c.mid))) c.reopened = i + 1;
           return sx_send_call(mrb, &c);
         }
         static void sx_text_get(void *p) {
@@ -1187,12 +1208,20 @@ module SpinelMrbgem
           for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) mrbc_define_method(vm, sx_builtin[i], m->name, sx_reopened);
           continue;
         }
+        if (sx_kind[i] == 's' || sx_kind[i] == 'i') {
+          int own = sx_beside(i);
+          sx_builtin[i] = sx_vm[own];
+          for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++)
+            if (!sx_has(own, sx_kind[i] == 's', m->name)) mrbc_define_method(vm, sx_vm[own], m->name, sx_reopened);
+          continue;
+        }
       C
 
       MRBC_STATIC_CALLS = <<~C.freeze
         static void sx_reopened(mrbc_vm *vm, mrbc_value v[], int argc) {
+          int singleton = v[0].tt == MRBC_TT_CLASS || v[0].tt == MRBC_TT_MODULE;
           for (mrbc_class *k = mrbc_find_class_by_object(&v[0]); k; k = k->super)
-            for (int i = 0; i < SX_N; i++) if (sx_builtin[i] == k) { sx_send_at(vm, v, argc, 0, i + 1); return; }
+            for (int i = 0; i < SX_N; i++) if (sx_builtin[i] == k && singleton == (sx_kind[i] == 's') && sx_has(i, 1, mrbc_get_callee_name(vm))) { sx_send_at(vm, v, argc, 0, i + 1); return; }
         }
         static void sx_text_get(void *p) {
           sx_call *c = (sx_call *)p;

@@ -42,8 +42,16 @@ class TestRubygem < Test::Unit::TestCase
     end
   end
 
+  def test_names_the_methods_spinel_s_table_may_leave_out
+    ruby = "module Slab\n  class << self\n    def cut(a, b = 1) = a\n    private def hid = 1\n  end\n  def self.own(a = 1) = a\n  class Edge\n    def ==(o) = true\n    alias same? ==\n    def len = 1\n  end\nend\n"
+    gem_of({ "lib/slab.rb" => ruby }) do |gem, _|
+      assert_equal({ "Slab" => [["cut", %w[req opt]]] }, gem.unlisted("singleton"))
+      assert_equal({ "Slab::Edge" => [["same?", ["req"]]] }, gem.unlisted("instance"))
+    end
+  end
+
   def test_a_class_of_string_names_it
-    gem_of({ "lib/slab.rb" => "class Slab < String; end\n" }) { |gem, _| assert_equal [["Slab", "String"]], gem.classes.map { [_1.path, _1.superclass] } }
+    gem_of({ "lib/slab.rb" => "class Slab < String; end\n" }) { |gem, _| assert_equal [["Slab", "String"]], gem.classes.map(&:superclass).zip(gem.classes.map(&:path)).map(&:reverse) }
   end
 
   def test_a_gem_with_an_extension_names_its_directory_and_can_have_the_extension_as_its_feature

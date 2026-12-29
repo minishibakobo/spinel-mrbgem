@@ -21,7 +21,7 @@ spinel-mrbgem uses spinel's library output (`--ext-init`, `--ext-entry`, `--emit
 | Run a kernel fully native, as spinel compiles it | spinel-mrbgem |
 | Speed up code on the mruby/c VM | spinel-mrbgem |
 | Call a kernel from C | spinel-mrbgem (typed entries) |
-| Run a rubygem's classes and methods natively | spinel-mrbgem (`--gem`) |
+| Run a rubygem's classes and methods natively, its C extension included | spinel-mrbgem (`--gem`) |
 | Run a rubygem that spinel refuses on the host build | spinel-mrbgem (`--gem --dynamic`) |
 | Run a kernel on another core | picoruby-multicore (`spec.kernel`) |
 | A CRuby extension | `spinel --ext cruby` / `spin ext` |
@@ -187,6 +187,72 @@ Tally::Util.pairs({ "a" => 1 })      # => ["a=1"]
   `--rbs DIR`.
 - **Defaults**: `-o` is the gem's name with each `-` as `_`, and `--license` is the gem's license.
 
+- **Builtin classes**: a public method the gem defines on `String`, `Symbol`, `Integer`, `Float`, `Array`, `Hash`,
+  `NilClass`, `TrueClass` or `FalseClass` is a method of the VM's class too (`" ".blank?`). A String that
+  the method changes in place is changed in the caller. A method on any other builtin class or module, `Object`
+  and `Kernel` among them, stays inside the gem.
+- **Classes under String**: an object of such a class (`BCrypt::Password`) answers the methods of the gem and, for
+  any other method, those of the VM's String on its text, so `to_s` gives a String. The VM's class is no
+  subclass of String: `is_a?(String)` is false, and a method that takes a String takes `password.to_s`. On
+  mruby/c such a String method takes no block or keyword, and up to three arguments.
+- **`autoload`**: the gem's files that CRuby autoloads are compiled in, and their classes are among the VM's.
+
+### A rubygem with a C extension
+
+`--gem` takes a gem that has a C extension, or a dependency that has one, unmodified:
+
+```sh
+ruby spinel-mrbgem.rb --gem bcrypt -d build
+```
+
+```ruby
+password = BCrypt::Password.create("secret", cost: 10)
+password == "secret"                 # => true
+password.to_s                        # => "$2a$10$..."
+```
+
+spinel's `spinel-cext-build` runs the gem's `extconf.rb` with CRuby and compiles the extension, once when the gem is
+written and again in each build, for the build's C compiler. So the build needs a CRuby with its headers, and the
+libraries the extension links. The written gem holds the source of each such gem in `kernel/ext/<gem>/`, without what
+`gem install` built there.
+
+The build config leaves libc's allocation alone, because the extension and the libraries it links use it:
+`conf.picoruby(alloc_estalloc: false)` or `conf.femtoruby(alloc_libc: false)`.
+
+An extension that spinel cannot build stops spinel-mrbgem, or the build, with the gem's name and spinel's reason:
+
+```
+spinel cannot build the C extension of stubborn-0.1.0:
+spin cext: rb_to_id: runtime-computed method IDs are unsupported
+```
+
+`examples/cext` runs these on both VMs:
+
+| Gem | Runs |
+|---|---|
+| bcrypt 3.1.22 | `BCrypt::Password`, `BCrypt::Engine` |
+| fast_blank 1.0.1 | `String#blank?`, `String#blank_as?` |
+| racc 1.8.1 | a parser that `racc` generated, inside a gem that depends on racc |
+| websocket-driver 0.9.2 | the client's handshake and receiving messages, inside a gem that depends on websocket-driver |
+
+Limits of these gems:
+
+- `--gem racc`: spinel's analysis of the whole parser generator does not finish in a practical time. Depend on racc from
+  the gem that holds the generated parser.
+- websocket-driver raises `FrozenError` when it sends a message: its `hybi.rb` relies on `# frozen_string_literal: false`,
+  and spinel freezes every string literal. The socket the driver writes to is an object of the gem, because the VM's
+  own objects do not cross.
+
+Install the gems into the directory that git ignores, then write a gem:
+
+```sh
+cd examples/cext
+GEM_HOME=$PWD/gem_home GEM_PATH=$PWD/gem_home bundle install
+GEM_HOME=$PWD/gem_home GEM_PATH=$PWD/gem_home SPINEL=/path/to/spinel ruby ../../spinel-mrbgem.rb --gem bcrypt -d build
+```
+
+### The files of a rubygem's kernel
+
 The gem's `kernel/` holds `<name>.rb` with the `require` and the bridge class through which the VM
 reaches the gem's classes, the gem's files that spinel loads in `load_path/<i>/` (one directory for
 each require path of the gem and its dependencies), and the signatures in `sig/`. The build generates
@@ -198,7 +264,7 @@ each require path of the gem and its dependencies), and the signatures in `sig/`
 SPINEL=/path/to/spinel ruby spinel-mrbgem.rb --gem rubicure --dynamic -d build
 ```
 
-`--gem NAME --dynamic` takes a gem whose code spinel refuses (`autoload`, `method_missing`,
+`--gem NAME --dynamic` takes a gem whose code spinel refuses (`method_missing`,
 `define_method`, ...). The gem runs unmodified under Fluxpinel, spinel's interpreter, which the gem
 links into the PicoRuby host binary. The VM gets the same classes and modules as `--gem NAME`, and a
 program uses them in the same way:
@@ -273,6 +339,7 @@ src/binding.c                 mruby and mruby/c methods
 src/calc_glue.c               typed entries
 src/calc_spinel.c/.h          spinel's output
 src/*.c, *.h                  spinel's runtime and the kernel's packages
+lib/ext<i>.a                  the C extensions, for a rubygem that has them
 ```
 
 A generated file is rewritten only when its bytes differ, so an unchanged kernel recompiles nothing.
@@ -332,9 +399,10 @@ A kernel:
 
 | Call | Gives |
 |---|---|
-| `SpinelMrbgem::Spinel.new.compile(kernel, entries, name:, cc:, includes:, rbs:, classes:)` | the `SpinelMrbgem::Library`: the kernel compiled for the C compiler `cc`, its entries and build settings; a `require` also resolves in each directory of `includes`, `rbs` is a directory of RBS signatures, and spinel exports `classes` (each a `SpinelMrbgem::Klass`) through the bridge the kernel holds |
-| `SpinelMrbgem::Spinel.new.threads?(kernel, name:, classes:, includes:, rbs:)` | whether that library starts threads |
-| `SpinelMrbgem::Mrbgem.generate(lib, dir)` | the C tree above, in `dir` |
+| `SpinelMrbgem::Spinel.new.compile(kernel, entries, name:, cc:, includes:, rbs:, classes:, extensions:)` | the `SpinelMrbgem::Library`: the kernel compiled for the C compiler `cc`, its entries and build settings; a `require` also resolves in each directory of `includes`, `rbs` is a directory of RBS signatures, and spinel exports `classes` (each a `SpinelMrbgem::Klass`) through the bridge the kernel holds; `extensions` is what the next call gives |
+| `SpinelMrbgem::Spinel.new.extensions(dirs, cache:, cc:)` | the C extensions of the gems in `dirs`, built for `cc` into `cache` |
+| `SpinelMrbgem::Spinel.new.threads?(kernel, name:, classes:, includes:, rbs:, extensions:)` | whether that library starts threads |
+| `SpinelMrbgem::Mrbgem.generate(lib, dir)` | the C tree above, in `dir`; the caller links the static libraries in its `lib/` with the objects |
 | `SpinelMrbgem::Mrbgem.machine_flags(build)` | the `-m` flags (without `-mllvm`) and the `--target=` flag of an mruby build's compiler flags |
 | `SpinelMrbgem::Mrbgem.target_cc(build)` | the `cc:` for an mruby build: its C compiler with those flags |
 | `SpinelMrbgem::Mrbgem.compile_flags(lib, dir)` | the defines, include paths and flags that compile that C |
@@ -342,8 +410,8 @@ A kernel:
 | `SpinelMrbgem::Mrbgem.link(spec, lib, stub)` | the libraries and linker flags of `spec`'s build, and the newlib stub archive from the object `stub`, which the caller's compile rule builds from `dir/src/newlib/sp_newlib.c` |
 | `SpinelMrbgem::Glue.types(entry)`, `SpinelMrbgem::Glue.signature(entry)` | an entry's argument and return types, and its RBS method type such as `(Integer, Integer) -> Integer` |
 | `SpinelMrbgem::Glue.carries?(entry)` | whether each argument and the return of an entry cross the contract |
-| `SpinelMrbgem::Rubygem.new(spec)` | an installed gem: `includes` (its and its dependencies' require paths), `feature` (what `require` loads it by), `sigs` (their `sig/` directories), `entries` (its module methods, as `--gem` takes them) and `classes` (its classes and modules) |
-| `SpinelMrbgem::Proxy.bridge(classes, threads:)`, `SpinelMrbgem::Proxy.render(lib)` | the bridge class's Ruby source for a kernel, with the mailbox of a library that starts threads when `threads`, and `proxy.c`, the VM's classes over `lib.classes` |
+| `SpinelMrbgem::Rubygem.new(spec)` | an installed gem: `includes` (its and its dependencies' require paths), `feature` (what `require` loads it by), `sigs` (their `sig/` directories), `entries` (its module methods, as `--gem` takes them), `classes` (its classes and modules), `reopened` (the methods it adds to builtin classes), `unlisted(kind)` (the methods the bridge calls because spinel's table may leave them out), `loaded` (the files CRuby loads for it) and `extensions` (the directories of the gems with a C extension) |
+| `SpinelMrbgem::Proxy.bridge(classes, threads:, methods:)`, `SpinelMrbgem::Proxy.render(lib)` | the bridge class's Ruby source for a kernel, with the mailbox of a library that starts threads when `threads`, and `proxy.c`, the VM's classes over `lib.classes` |
 
 Each of `lib.entries` has `mod`, `name` and `func`; its typed entry is `<lib.name>_<func>`.
 
@@ -423,6 +491,7 @@ The integration tests run when their tools are present, and are omitted otherwis
 | `test_picoruby_integration.rb` | spinel, `cc`, a PicoRuby checkout in `PICORUBY_ROOT` |
 | `test_dynamic_integration.rb` | `SPINEL` (a built spinel with `fluxpinel`), libffi, `cc`, `PICORUBY_ROOT` |
 | `test_rubicure_integration.rb` | `SPINEL`, libffi, `cc`, `PICORUBY_ROOT`, and the gems of `examples/rubicure` installed in its `gem_home` |
+| `test_cext_integration.rb` | spinel, `cc`, `PICORUBY_ROOT`, OpenSSL, and the gems of `examples/cext` installed in its `gem_home` |
 | `test_example_integration.rb` | spinel, `cc`, `PICORUBY_ROOT`; the board build also `arm-none-eabi-gcc` with newlib, and the board run `qemu-arm` |
 
 `qemu-arm` runs on a Linux host only. `PICORUBY_REF` in `.github/workflows/test.yml` is the PicoRuby commit the tests run

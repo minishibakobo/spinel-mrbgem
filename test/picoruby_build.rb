@@ -14,10 +14,10 @@ module PicoRubyBuild
   #: () -> bool
   def available? = !Fixtures.spinel.empty? && !Fixtures.which("cc").empty? && File.file?(File.join(ROOT, "Rakefile"))
 
-  # The build config of the host for +vm+ with the gems named +gems+ beside it. With +dynamic+, the VM leaves libc's
-  # allocation to Fluxpinel. +lines+ go before the gems.
-  #: (Symbol, Array[String], ?dynamic: bool, ?lines: Array[String]) -> String
-  def host_config(vm, gems, dynamic: false, lines: [])
+  # The build config of the host for +vm+ with the gems named +gems+ beside it. With +libc+, the VM leaves libc's
+  # allocation alone. +lines+ go before the gems.
+  #: (Symbol, Array[String], ?libc: bool, ?lines: Array[String]) -> String
+  def host_config(vm, gems, libc: false, lines: [])
     settings = {
       mruby: <<~RUBY,
         conf.cc.defines.concat(%w[MRB_INT64 MRB_NO_BOXING MRB_UTF8_STRING])
@@ -27,7 +27,7 @@ module PicoRubyBuild
       RUBY
       mrubyc: <<~RUBY,
         conf.cc.defines.concat(%w[PICORB_INT64 MRBC_TICK_UNIT=4 MRBC_TIMESLICE_TICK_COUNT=3 MRBC_USE_STRING_UTF8])
-        conf.femtoruby#{"(alloc_libc: false)" if dynamic}
+        conf.femtoruby#{"(alloc_libc: false)" if libc}
         conf.gembox "minimum"
         conf.gem core: "picoruby-require"
       RUBY

@@ -13,15 +13,16 @@ module SpinelMrbgem
 
   # A class or module of a rubygem that the VM gets a class or module for: its constant path, its
   # kind (class, module or exception) and the path of its superclass. The kind reopened is a builtin class
-  # of the VM that gets the methods the gem adds to it.
+  # of the VM that gets the methods the gem adds to it, and the kinds singleton and
+  # instance stand beside a class or module of the gem for methods that spinel exports through the bridge only.
   Klass = Data.define(:path, :kind, :superclass) do
-    # The constant spinel exports for it: the bridge's module of the methods for a reopened class, and none
-    # for an exception.
+    # The constant spinel exports for it: the bridge's module of the methods for the kinds reopened,
+    # singleton and instance, and none for an exception.
     #: () -> String?
     def export
       case kind
       when "exception" then nil
-      when "reopened" then "SpinelMrbgem#{path}"
+      when "reopened", "singleton", "instance" then "SpinelMrbgem#{kind.capitalize}#{path.gsub("::", "_")}"
       else path
       end
     end
@@ -145,7 +146,7 @@ module SpinelMrbgem
         raise Error, "#{gem} has a C extension, and the spinel in #{root} has no spinel-cext-build to build it"
       ruby = { "SPIN_CEXT_RUBY" => ENV.fetch("SPIN_CEXT_RUBY", RbConfig.ruby) }
       out, err, status = Open3.capture3(ruby, tool, "--flags", dir, cache, *cc)
-      raise Error, "spinel cannot build the C extension of #{gem}:\n#{err}" unless status.success?
+      raise Error, "spinel cannot build the C extension of #{gem}#{" for #{cc}" if cc}:\n#{err}" unless status.success?
       raise Error, "spinel cannot build the C extension of #{gem}: it has no ext/**/extconf.rb" if out.empty?
       out.lines.map { _1.chomp.split("\t", 2) }
     end
