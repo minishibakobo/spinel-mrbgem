@@ -3,3 +3,4 @@
 /.bundle/gems/
 /.cache/
 /examples/rubicure/gem_home
+/examples/cext/gem_home

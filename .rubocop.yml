@@ -11,6 +11,8 @@ AllCops:
     - .bundle/**/*
     - .cache/**/*
     - examples/rubicure/gem_home/**/*
+    - examples/cext/gem_home/**/*
+    - test/fixtures/gem_home/gems/reckon-0.1.0/lib/reckon/parser.rb
 
 Lint:
   Enabled: true

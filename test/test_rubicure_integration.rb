@@ -14,7 +14,7 @@ class TestRubicureIntegration < Test::Unit::TestCase
 
   { mruby: [%(conf.gem gemdir: #{PicoRubyBuild::ENUM_EXT.inspect})], mrubyc: [] }.each do |vm, lines|
     define_method("test_rubicure_runs_on_#{vm}") do
-      dir = PicoRubyBuild.build(PicoRubyBuild.host_config(vm, %w[rubicure], dynamic: true, lines:)) { generate(_1) }
+      dir = PicoRubyBuild.build(PicoRubyBuild.host_config(vm, %w[rubicure], libc: true, lines:)) { generate(_1) }
       out = PicoRubyBuild.run(vm, dir, %w[rubicure], File.read("#{EXAMPLE}/prog.rb"), stderr: false)
       assert_equal File.read("#{EXAMPLE}/prog.out"), out
     end

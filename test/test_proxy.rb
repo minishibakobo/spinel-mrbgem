@@ -76,6 +76,33 @@ class TestProxy < Test::Unit::TestCase
     assert_include c, "static const int sx_export[SX_N] = { 0, 1, -1, 2, 3 };"
   end
 
+  def test_a_reopened_class_gets_a_module_that_calls_its_methods
+    string = SpinelMrbgem::Klass.new(path: "String", kind: "reopened", superclass: nil)
+    ruby = SpinelMrbgem::Proxy.bridge([string], methods: { "SpinelMrbgemReopenedString" => [["blank?", []], ["cut", %w[req opt key block]]] })
+    assert_include ruby, "module SpinelMrbgemReopenedString\n  #: (String) -> untyped\n  def self.blank?(receiver, &block)\n    receiver.blank?(&block)\n  end\n"
+    assert_include ruby, "  #: (String, untyped, *untyped, **untyped) -> untyped\n  def self.cut(receiver, a0, *rest, **keywords, &block)\n    receiver.cut(a0, *rest, **keywords, &block)\n  end\n"
+    assert_include ruby, "  def self.classes = [SpinelMrbgemReopenedString]\n"
+    assert_not_include ruby, "def self.text"
+    assert_nothing_raised { RubyVM::InstructionSequence.compile(ruby) }
+  end
+
+  def test_a_singleton_stands_beside_its_class_in_the_tables
+    list = %w[class singleton].map { SpinelMrbgem::Klass.new(path: "Kit::Box", kind: _1, superclass: nil) }
+    ruby = SpinelMrbgem::Proxy.bridge(list, methods: { "SpinelMrbgemSingletonKit_Box" => [["make", ["opt"]]] })
+    assert_include ruby, "module SpinelMrbgemSingletonKit_Box\n  #: (untyped, *untyped) -> untyped\n  def self.make(receiver, *rest, &block)\n"
+    assert_include ruby, "  def self.classes = [Kit::Box, SpinelMrbgemSingletonKit_Box]\n"
+    assert_include SpinelMrbgem::Proxy.tables(list), "static const char sx_kind[SX_N] = { 'c', 's' };"
+  end
+
+  def test_a_class_under_string_reads_and_writes_its_text
+    list = [%w[Secret String], %w[Hint Secret], ["Plain", nil]].map { |path, superclass| SpinelMrbgem::Klass.new(path:, kind: "class", superclass:) }
+    ruby = SpinelMrbgem::Proxy.bridge(list)
+    assert_equal "class String\nend\n", ruby.lines.first(2).join
+    assert_include ruby, "  def self.text(o) = \"\" + o\n"
+    assert_nothing_raised { RubyVM::InstructionSequence.compile(ruby) }
+    assert_include SpinelMrbgem::Proxy.tables(list), "static const char sx_text[SX_N] = { 1, 1, 0 };"
+  end
+
   def test_proxy_c_has_a_half_for_each_vm
     c = SpinelMrbgem::Proxy.render(Fixtures.library([], classes: Fixtures.tally_classes))
     assert_include c, %(#include "calc_spinel.h")

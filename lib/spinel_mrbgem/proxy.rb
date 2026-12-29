@@ -9,15 +9,20 @@ module SpinelMrbgem
 
     BRIDGE = "SpinelMrbgemBridge".freeze
     MAXARGS = 16
+    TEXT_NAMES = %w[to_s to_str inspect == === eql? hash <=> =~].freeze
 
     # The bridge class's Ruby source for +classes+. With +threads+, for a gem that starts threads, it
     # also holds the mailbox: `call`, on the VM's thread, runs a job on a thread of the gem, the thread
     # whose block the VM's thread runs or else one thread that stands for the VM, and meanwhile runs each
     # block a thread of the gem sends with `ask`, which runs on the asking thread each job a call sends it.
-    #: (Array[Klass], ?threads: bool) -> String
-    def bridge(classes, threads: false)
-      list = classes.reject { _1.kind == "exception" }.map(&:path).join(", ")
-      <<~RUBY
+    # +methods+ holds the methods of each class of the kinds reopened, singleton and instance by the
+    # constant spinel exports for it, and that module calls the methods on its first argument.
+    #: (Array[Klass], ?threads: bool, ?methods: Hash[String, Array[[String, Array[String]]]]) -> String
+    def bridge(classes, threads: false, methods: {})
+      list = classes.filter_map(&:export).join(", ")
+      modules = classes.select { methods.key?(_1.export) }.map { forwarding(_1, methods[_1.export]) }
+      text = classes.any? { text?(classes, _1) }
+      (text ? "class String\nend\n\n" : "") + modules.join + <<~RUBY
         class #{BRIDGE}
           @objs = {}
           @next = 0
@@ -28,7 +33,7 @@ module SpinelMrbgem
 
           def self.classes = [#{list}]
 
-        #{BOXES}#{threads ? MAILBOX : ''}end
+        #{BOXES}#{TEXT if text}#{threads ? MAILBOX : ''}end
       RUBY
     end
 
@@ -77,6 +82,44 @@ module SpinelMrbgem
         end
       end
     RUBY
+
+    TEXT = <<~RUBY.gsub(/^(?=.)/, "  ").freeze
+
+      #: (untyped) -> String
+      def self.text(o) = "" + o
+
+      #: (untyped, String) -> nil
+      def self.text_set(o, s)
+        o.replace(s)
+        nil
+      end
+    RUBY
+
+    RECEIVERS = { "Array" => "Array[untyped]", "Float" => "Float", "Hash" => "Hash[untyped, untyped]", "Integer" => "Integer", "String" => "String" }.freeze
+
+    # The module through which the VM calls +methods+ of +klass+, of the kind reopened, singleton or
+    # instance.
+    #: (Klass, Array[[String, Array[String]]]) -> String
+    def forwarding(klass, methods)
+      defs = methods.map do |name, kinds|
+        fixed = Array.new(kinds.count("req")) { "a#{_1}" }
+        rest = kinds.intersect?(%w[opt rest])
+        keywords = kinds.intersect?(%w[key keyreq keyrest])
+        args = [*fixed, *("*rest" if rest), *("**keywords" if keywords), "&block"].join(", ")
+        types = [(klass.kind == "reopened" && RECEIVERS[klass.path]) || "untyped", *fixed.map { "untyped" }, *("*untyped" if rest), *("**untyped" if keywords)].join(", ")
+        call = name.match?(/\A\w+=\z/) ? "receiver.#{name.delete_suffix("=")} = a0" : "receiver.#{name}(#{args})"
+        "  #: (#{types}) -> untyped\n  def self.#{name}(receiver, #{args})\n    #{call}\n  end\n"
+      end
+      "module #{klass.export}\n#{defs.join("\n")}end\n\n"
+    end
+
+    # Whether +klass+ of +classes+ is String's class or derives from one.
+    #: (Array[Klass], Klass) -> bool
+    def text?(classes, klass)
+      return false unless klass.kind == "class" && klass.superclass
+      above = classes.find { _1.path == klass.superclass && _1.kind == "class" }
+      above ? text?(classes, above) : klass.superclass == "String"
+    end
 
     MAIL_STATE = <<~RUBY.gsub(/^(?=.)/, "  ").freeze
       @mail = Queue.new
@@ -245,9 +288,22 @@ module SpinelMrbgem
     end
 
     STATIC_SETUP = <<~C.freeze
+      static int sx_beside(int i) {
+        for (int k = 0; k < i; k++) if (!strcmp(sx_path[k], sx_path[i])) return k;
+        return i;
+      }
+      static int sx_has(int i, int singleton, const char *name) {
+        for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) if (m->singleton == singleton && !strcmp(m->name, name)) return 1;
+        return 0;
+      }
       static int sx_of_id(int cls_id) {
         for (int i = 0; i < SX_N; i++) if (sx_export[i] >= 0 && sx_cls_id[i] == cls_id) return i;
         return -1;
+      }
+      static int sx_text_class(sp_RbVal v) {
+        if (v.tag != SP_TAG_OBJ || v.cls_id >= 0 || !v.v.p || !sp_bsub_cls_fn) return -1;
+        int i = sx_of_id(sp_bsub_cls_fn(v));
+        return i >= 0 && sx_text[i] ? i : -1;
       }
       static void sx_setup(void *p) {
         (void)p;
@@ -277,7 +333,7 @@ module SpinelMrbgem
     def tables(classes)
       index = ->(path) { classes.index { _1.path == path } || -1 }
       exported = -1
-      export = classes.map { _1.kind == "exception" ? -1 : (exported += 1) }
+      export = classes.map { _1.export ? (exported += 1) : -1 }
       str = ->(list) { list.map { _1 ? _1.inspect : "NULL" }.join(", ") }
       <<~C
         #define SX_N #{classes.length}
@@ -289,6 +345,8 @@ module SpinelMrbgem
         static const char *const sx_super_name[SX_N] = { #{str.(classes.map { index.(_1.superclass) < 0 ? _1.superclass : nil })} };
         static const char sx_kind[SX_N] = { #{classes.map { "'#{_1.kind[0]}'" }.join(', ')} };
         static const int sx_export[SX_N] = { #{export.join(', ')} };
+        static const char sx_text[SX_N] = { #{classes.map { text?(classes, _1) ? 1 : 0 }.join(', ')} };
+        static const char *const sx_text_names[] = { #{TEXT_NAMES.map(&:inspect).join(', ')}, NULL };
       C
     end
 
@@ -305,8 +363,9 @@ module SpinelMrbgem
           break;
         }
         case SP_TAG_OBJ: {
-          if (v.cls_id >= 0) {
-            int i = sx_of_id(v.cls_id);
+          int text = sx_text_class(v);
+          if (v.cls_id >= 0 || text >= 0) {
+            int i = text >= 0 ? text : sx_of_id(v.cls_id);
             if (i < 0) break;
             sp_int id = sx_b("keep", 1, &v).v.i;
             return mrb_obj_value(mrb_data_object_alloc(mrb, sx_vm[i], (void *)(intptr_t)id, &sx_type));
@@ -328,7 +387,7 @@ module SpinelMrbgem
       C
 
       STATIC_SEND = <<~C.freeze
-        if (!sp_ext_send_kw(recv, c->name, (int)c->argc, args, kw, blk, &out)) {
+        if (!sp_ext_send_kw(recv, c->name, (int)c->argc + shift, args - shift, kw, blk, &out)) {
           c->nomethod = 1;
           return;
         }
@@ -387,9 +446,103 @@ module SpinelMrbgem
       C
 
       STATIC_DEFINE = <<~C.freeze
+        if (sx_text[i]) {
+          for (const char *const *t = sx_text_names; *t; t++) mrb_define_method(mrb, sx_vm[i], *t, sx_text_send, MRB_ARGS_ANY());
+          mrb_define_method(mrb, sx_vm[i], "method_missing", sx_text_missing, MRB_ARGS_ANY());
+          mrb_define_method(mrb, sx_vm[i], "respond_to_missing?", sx_text_responds, MRB_ARGS_ARG(1, 1));
+        }
         for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) {
           if (m->singleton) mrb_define_class_method(mrb, sx_vm[i], m->name, sx_send, MRB_ARGS_ANY());
           else mrb_define_method(mrb, sx_vm[i], m->name, sx_send, MRB_ARGS_ANY());
+        }
+      C
+
+      REOPEN = <<~C.freeze
+        if (sx_kind[i] == 'r') {
+          sx_builtin[i] = mrb_class_get(mrb, sx_path[i]);
+          for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) mrb_define_method(mrb, sx_builtin[i], m->name, sx_reopened, MRB_ARGS_ANY());
+          continue;
+        }
+        if (sx_kind[i] == 's' || sx_kind[i] == 'i') {
+          int own = sx_beside(i), singleton = sx_kind[i] == 's';
+          sx_builtin[i] = sx_vm[own];
+          for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) {
+            if (sx_has(own, singleton, m->name) && (singleton || !sx_text[own])) continue;
+            if (singleton) mrb_define_class_method(mrb, sx_vm[own], m->name, sx_reopened, MRB_ARGS_ANY());
+            else mrb_define_method(mrb, sx_vm[own], m->name, sx_reopened, MRB_ARGS_ANY());
+          }
+          continue;
+        }
+      C
+
+      STATIC_CALLS = <<~C.freeze
+        static mrb_value sx_reopened(mrb_state *mrb, mrb_value self) {
+          sx_call c;
+          sx_call_args(mrb, self, &c);
+          int singleton = mrb_class_p(self) || mrb_module_p(self);
+          for (struct RClass *k = singleton ? mrb_class_ptr(self) : mrb_class(mrb, self); k && !c.reopened; k = k->super)
+            for (int i = 0; i < SX_N; i++) if (sx_builtin[i] == k && singleton == (sx_kind[i] == 's') && sx_has(i, 1, mrb_sym_name(mrb, c.mid))) c.reopened = i + 1;
+          return sx_send_call(mrb, &c);
+        }
+        static void sx_text_get(void *p) {
+          sx_call *c = (sx_call *)p;
+          sp_RbVal keep = sx_b("ary_new", 0, NULL);
+          SP_GC_ROOT_RBVAL(keep);
+          c->keep = &keep;
+          sp_RbVal self = sx_in(c, c->self);
+          SP_GC_ROOT_RBVAL(self);
+          c->ret = sx_out(c, sx_b("text", 1, &self));
+        }
+        static void sx_text_set(void *p) {
+          sx_call *c = (sx_call *)p;
+          sp_RbVal keep = sx_b("ary_new", 0, NULL);
+          SP_GC_ROOT_RBVAL(keep);
+          c->keep = &keep;
+          sp_RbVal self = sx_in(c, c->self);
+          SP_GC_ROOT_RBVAL(self);
+          sp_RbVal x[2] = { self, sx_in(c, c->ret) };
+          sx_b("text_set", 2, x);
+        }
+        static mrb_value sx_text_of(mrb_state *mrb, sx_call *t, mrb_value self) {
+          memset(t, 0, sizeof *t);
+          t->mrb = mrb;
+          t->self = self;
+          t->kw = t->blk = t->ret = mrb_nil_value();
+          return sx_call_run(mrb, t, sx_text_get);
+        }
+        static mrb_value sx_text_call(mrb_state *mrb, sx_call *c) {
+          sx_call t;
+          mrb_value s = sx_text_of(mrb, &t, c->self);
+          if (!mrb_respond_to(mrb, s, c->mid)) mrb_raisef(mrb, E_NOMETHOD_ERROR, "undefined method '%n'", c->mid);
+          mrb_value had = mrb_str_new(mrb, RSTRING_PTR(s), RSTRING_LEN(s));
+          mrb_value args = mrb_ary_new_from_values(mrb, c->argc, c->argv);
+          if (mrb_hash_p(c->kw) && mrb_hash_size(mrb, c->kw) > 0) mrb_ary_push(mrb, args, c->kw);
+          mrb_value r = mrb_funcall_with_block(mrb, s, c->mid, RARRAY_LEN(args), RARRAY_PTR(args), c->blk);
+          if (mrb_str_equal(mrb, s, had)) return r;
+          t.ret = s;
+          sx_call_run(mrb, &t, sx_text_set);
+          return mrb_obj_equal(mrb, r, s) ? c->self : r;
+        }
+        static mrb_value sx_text_send(mrb_state *mrb, mrb_value self) {
+          sx_call c;
+          sx_call_args(mrb, self, &c);
+          return sx_text_call(mrb, &c);
+        }
+        static mrb_value sx_text_missing(mrb_state *mrb, mrb_value self) {
+          sx_call c;
+          memset(&c, 0, sizeof c);
+          c.self = self;
+          c.kw = c.blk = mrb_nil_value();
+          mrb_kwargs kwargs = { 0, 0, NULL, NULL, &c.kw };
+          mrb_get_args(mrb, "n*:&", &c.mid, &c.argv, &c.argc, &kwargs, &c.blk);
+          return sx_text_call(mrb, &c);
+        }
+        static mrb_value sx_text_responds(mrb_state *mrb, mrb_value self) {
+          mrb_sym mid;
+          mrb_bool priv = 0;
+          mrb_get_args(mrb, "n|b", &mid, &priv);
+          sx_call t;
+          return mrb_bool_value(mrb_respond_to(mrb, sx_text_of(mrb, &t, self), mid));
         }
       C
 
@@ -422,6 +575,7 @@ module SpinelMrbgem
           #include <mruby/variable.h>
 
           static struct RClass *sx_vm[SX_N];
+          #{dyn ? '' : 'static struct RClass *sx_builtin[SX_N];'}
 
           #{dyn ? "static int sx_closed;\nvoid sx_proxy_final(void) { sx_closed = 1; }" : ""}
           static void sx_free(mrb_state *mrb, void *p) {
@@ -444,6 +598,8 @@ module SpinelMrbgem
             const char *name;
             const char *err;
             int nomethod;
+            int reopened;
+            int sent;
             void *bk;
             sp_RbVal *keep;
             sp_RbVal recv, kwv, blkv;
@@ -864,10 +1020,18 @@ module SpinelMrbgem
           #ifdef SX_MAIL
             if (c->bk) ((sx_blk *)c->bk)->home = (void *)sp_Thread_current();
           #endif
-            if (!sp_ext_send_kw(c->recv, c->name, (int)c->argc, c->args, c->kwv, c->blkv, &out)) c->nomethod = 1;
+            if (!sp_ext_send_kw(c->recv, c->name, c->sent, c->args, c->kwv, c->blkv, &out)) c->nomethod = 1;
             sp_proc_ret_set(out);
           }
 
+          static void sx_write_back(mrb_state *mrb, mrb_value s, sp_RbVal v) {
+            if (!mrb_string_p(s) || mrb_frozen_p(mrb_basic_ptr(s))) return;
+            const char *b = sp_poly_to_s(v);
+            mrb_int len = (mrb_int)sp_str_byte_len(b);
+            if (len == RSTRING_LEN(s) && !memcmp(b, RSTRING_PTR(s), (size_t)len)) return;
+            mrb_str_resize(mrb, s, len);
+            memcpy(RSTRING_PTR(s), b, (size_t)len);
+          }
           static void sx_body(void *p) {
             sx_call *c = (sx_call *)p;
             mrb_state *mrb = c->mrb;
@@ -876,7 +1040,10 @@ module SpinelMrbgem
             c->keep = &keep;
             sp_RbVal recv = sx_in(c, c->self);
             SP_GC_ROOT_RBVAL(recv);
-            sp_RbVal args[SX_MAXARGS];
+            sp_RbVal slots[SX_MAXARGS + 1], *args = slots + 1;
+            int shift = c->reopened != 0;
+            slots[0] = recv;
+            #{dyn ? '' : 'if (shift) recv = sp_box_class((sp_Class){ sx_cls_id[c->reopened - 1], 0 });'}
             for (mrb_int i = 0; i < c->argc && !c->err; i++) {
               args[i] = sx_in(c, c->argv[i]);
               sx_keep(keep, args[i]);
@@ -892,7 +1059,8 @@ module SpinelMrbgem
             SP_GC_ROOT_RBVAL(out);
           #ifdef SX_MAIL
             c->recv = recv;
-            c->args = args;
+            c->args = args - shift;
+            c->sent = (int)c->argc + shift;
             c->kwv = kw;
             c->blkv = blk;
             sp_RbVal job = sp_box_proc(sp_proc_new((void *)sx_job, c, NULL));
@@ -902,16 +1070,9 @@ module SpinelMrbgem
           #else
             #{dyn ? DYN_SEND : STATIC_SEND}
           #endif
-            for (mrb_int i = 0; i < c->argc; i++) {
-              mrb_value s = c->argv[i];
-              if (!mrb_string_p(s) || mrb_frozen_p(mrb_basic_ptr(s))) continue;
-              const char *b = sp_poly_to_s(args[i]);
-              mrb_int len = (mrb_int)sp_str_byte_len(b);
-              if (len == RSTRING_LEN(s) && !memcmp(b, RSTRING_PTR(s), (size_t)len)) continue;
-              mrb_str_resize(mrb, s, len);
-              memcpy(RSTRING_PTR(s), b, (size_t)len);
-            }
-            c->ret = sx_out(c, out);
+            for (mrb_int i = 0; i < c->argc; i++) sx_write_back(mrb, c->argv[i], args[i]);
+            if (shift) sx_write_back(mrb, c->self, slots[0]);
+            c->ret = shift && mrb_string_p(c->self) && out.tag == slots[0].tag && out.v.p == slots[0].v.p ? c->self : sx_out(c, out);
           }
 
           static struct RClass *sx_error(mrb_state *mrb, const char *cls) {
@@ -976,18 +1137,21 @@ module SpinelMrbgem
             sx_name(mrb, c, name, sizeof name);
             return sx_call_run(mrb, c, sx_body);
           }
+          static void sx_call_args(mrb_state *mrb, mrb_value self, sx_call *c) {
+            memset(c, 0, sizeof *c);
+            c->mrb = mrb;
+            c->self = self;
+            c->mid = mrb_get_mid(mrb);
+            c->kw = c->blk = c->ret = mrb_nil_value();
+            mrb_kwargs kwargs = { 0, 0, NULL, NULL, &c->kw };
+            mrb_get_args(mrb, "*:&", &c->argv, &c->argc, &kwargs, &c->blk);
+          }
           static mrb_value sx_send(mrb_state *mrb, mrb_value self) {
             sx_call c;
-            memset(&c, 0, sizeof c);
-            c.mrb = mrb;
-            c.self = self;
-            c.mid = mrb_get_mid(mrb);
-            c.kw = c.blk = c.ret = mrb_nil_value();
-            mrb_kwargs kwargs = { 0, 0, NULL, NULL, &c.kw };
-            mrb_get_args(mrb, "*:&", &c.argv, &c.argc, &kwargs, &c.blk);
+            sx_call_args(mrb, self, &c);
             return sx_send_call(mrb, &c);
           }
-          #{dyn ? DYN_MISSING : ''}
+          #{dyn ? DYN_MISSING : STATIC_CALLS}
 
           struct RClass *sx_proxy_class(int i) { return sx_vm[i]; }
 
@@ -1001,6 +1165,7 @@ module SpinelMrbgem
             sp_native_callback_leave(d);
             if (raised) mrb_raise(mrb, E_RUNTIME_ERROR, msg ? msg : "");
             for (int i = 0; i < SX_N; i++) {
+              #{dyn ? '' : REOPEN}
               struct RClass *outer = sx_outer[i] >= 0 ? sx_vm[sx_outer[i]] : mrb->object_class;
               if (sx_kind[i] == 'm') {
                 sx_vm[i] = mrb_define_module_under(mrb, outer, sx_leaf[i]);
@@ -1025,7 +1190,7 @@ module SpinelMrbgem
       module_function
 
       MRBC_STATIC_SEND = <<~C.freeze
-        if (!sp_ext_send_kw(recv, name, c->argc, args, kw, sp_box_nil(), &out)) {
+        if (!sp_ext_send_kw(recv, name, c->argc + shift, args - shift, kw, sp_box_nil(), &out)) {
           c->nomethod = 1;
           return;
         }
@@ -1044,7 +1209,106 @@ module SpinelMrbgem
         out = sx_b("dispatch", 5, x);
       C
 
+      MRBC_REOPEN = <<~C.freeze
+        if (sx_kind[i] == 'r') {
+          sx_builtin[i] = mrbc_get_class_by_name(sx_path[i]);
+          for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) mrbc_define_method(vm, sx_builtin[i], m->name, sx_reopened);
+          continue;
+        }
+        if (sx_kind[i] == 's' || sx_kind[i] == 'i') {
+          int own = sx_beside(i);
+          sx_builtin[i] = sx_vm[own];
+          for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++)
+            if (!sx_has(own, sx_kind[i] == 's', m->name) || (sx_kind[i] == 'i' && sx_text[own])) mrbc_define_method(vm, sx_vm[own], m->name, sx_reopened);
+          continue;
+        }
+      C
+
+      MRBC_STATIC_CALLS = <<~C.freeze
+        static void sx_object_call(mrbc_vm *vm, mrbc_value v[], int argc, const char *name) {
+          mrbc_method found;
+          if (mrbc_find_method(&found, MRBC_CLASS(Object), mrbc_str_to_symid(name)) && found.c_func) found.func(vm, v, argc);
+          else mrbc_raise(vm, MRBC_CLASS(NoMethodError), "undefined method");
+        }
+        static void sx_reopened(mrbc_vm *vm, mrbc_value v[], int argc) {
+          int singleton = v[0].tt == MRBC_TT_CLASS || v[0].tt == MRBC_TT_MODULE;
+          for (mrbc_class *k = mrbc_find_class_by_object(&v[0]); k; k = k->super)
+            for (int i = 0; i < SX_N; i++) if (sx_builtin[i] == k && singleton == (sx_kind[i] == 's') && sx_has(i, 1, mrbc_get_callee_name(vm))) { sx_send_at(vm, v, argc, 0, i + 1); return; }
+          sx_object_call(vm, v, argc, mrbc_get_callee_name(vm));
+        }
+        static void sx_text_get(void *p) {
+          sx_call *c = (sx_call *)p;
+          sp_RbVal keep = sx_b("ary_new", 0, NULL);
+          SP_GC_ROOT_RBVAL(keep);
+          c->keep = &keep;
+          sp_RbVal self = sx_in(c, &c->v[0]);
+          SP_GC_ROOT_RBVAL(self);
+          c->ret = sx_out(c, sx_b("text", 1, &self));
+        }
+        static void sx_text_set(void *p) {
+          sx_call *c = (sx_call *)p;
+          sp_RbVal keep = sx_b("ary_new", 0, NULL);
+          SP_GC_ROOT_RBVAL(keep);
+          c->keep = &keep;
+          sp_RbVal self = sx_in(c, &c->v[0]);
+          SP_GC_ROOT_RBVAL(self);
+          sp_RbVal x[2] = { self, sx_in(c, &c->ret) };
+          sx_b("text_set", 2, x);
+        }
+        static int sx_text_run(sx_call *c, void (*body)(void *)) {
+          const char *cls = 0, *msg = 0;
+          char text[128];
+          int d = sp_native_callback_enter();
+          int raised = sx_proxy_try(body, c, &cls, &msg);
+          sp_native_callback_leave(d);
+          if (!raised) return 1;
+          strncpy(text, msg ? msg : "", sizeof text - 1);
+          text[sizeof text - 1] = 0;
+          mrbc_raise(c->vm, sx_error(cls ? cls : ""), text);
+          return 0;
+        }
+        static void sx_text_at(mrbc_vm *vm, mrbc_value v[], int argc, int first) {
+          const char *name = first ? mrbc_symid_to_str((mrbc_sym)v[1].i) : mrbc_get_callee_name(vm);
+          mrbc_value *a = &v[first + 1];
+          if (v[0].tt != MRBC_TT_OBJECT) { sx_object_call(vm, v, first + argc, name); return; }
+          mrbc_method found;
+          if (a[argc].tt == MRBC_TT_PROC || a[argc].tt == MRBC_TT_HASH) {
+            mrbc_raise(vm, MRBC_CLASS(NotImplementedError), "spinel-mrbgem passes no block and no keyword to a String's method on mruby/c");
+            return;
+          }
+          if (!mrbc_find_method(&found, MRBC_CLASS(String), mrbc_str_to_symid(name))) {
+            mrbc_raise(vm, MRBC_CLASS(NoMethodError), "undefined method");
+            return;
+          }
+          if (argc > 3) {
+            mrbc_raise(vm, MRBC_CLASS(ArgumentError), "too many arguments");
+            return;
+          }
+          sx_call c;
+          memset(&c, 0, sizeof c);
+          c.vm = vm;
+          c.v = v;
+          if (!sx_text_run(&c, sx_text_get)) return;
+          mrbc_value s = c.ret;
+          mrbc_value had = mrbc_string_new(vm, s.string->data, s.string->size);
+          mrbc_value r = mrbc_send(vm, v, first + argc, &s, name, argc, &a[0], &a[1], &a[2]);
+          int changed = mrbc_compare(&s, &had) != 0;
+          if (changed) sx_text_run(&c, sx_text_set);
+          int self = changed && r.tt == MRBC_TT_STRING && r.string == s.string;
+          mrbc_decref(&had);
+          mrbc_decref(&s);
+          if (self) mrbc_decref(&r);
+          else SET_RETURN(r);
+        }
+        static void sx_text_send(mrbc_vm *vm, mrbc_value v[], int argc) { sx_text_at(vm, v, argc, 0); }
+        static void sx_text_missing(mrbc_vm *vm, mrbc_value v[], int argc) { sx_text_at(vm, v, argc - 1, 1); }
+      C
+
       MRBC_STATIC_DEFINE = <<~C.freeze
+        if (sx_text[i]) {
+          for (const char *const *t = sx_text_names; *t; t++) mrbc_define_method(vm, sx_vm[i], *t, sx_text_send);
+          mrbc_define_method(vm, sx_vm[i], "method_missing", sx_text_missing);
+        }
         for (const sp_ext_method *m = sp_ext_methods(sx_cls_id[i]); m && m->name; m++) mrbc_define_method(vm, sx_vm[i], m->name, sx_send);
       C
 
@@ -1082,8 +1346,9 @@ module SpinelMrbgem
           return r;
         }
         case SP_TAG_OBJ: {
-          if (v.cls_id >= 0) {
-            int i = sx_of_id(v.cls_id);
+          int text = sx_text_class(v);
+          if (v.cls_id >= 0 || text >= 0) {
+            int i = text >= 0 ? text : sx_of_id(v.cls_id);
             if (i < 0) break;
             r = mrbc_instance_new(vm, sx_vm[i], sizeof(sp_int));
             *(sp_int *)r.instance->data = sx_b("keep", 1, &v).v.i;
@@ -1103,6 +1368,7 @@ module SpinelMrbgem
           #include <mrubyc.h>
 
           static mrbc_class *sx_vm[SX_N];
+          #{dyn ? '' : 'static mrbc_class *sx_builtin[SX_N];'}
 
           static void sx_free(mrbc_value *v) {
             const char *cls, *msg;
@@ -1121,6 +1387,7 @@ module SpinelMrbgem
             int first;
             const char *err;
             int nomethod;
+            int reopened;
             sp_RbVal *keep;
           } sx_call;
 
@@ -1261,7 +1528,10 @@ module SpinelMrbgem
             sp_RbVal recv = sx_in(c, &c->v[0]);
             const char *name = c->first ? mrbc_symid_to_str((mrbc_sym)c->v[1].i) : mrbc_get_callee_name(c->vm);
             SP_GC_ROOT_RBVAL(recv);
-            sp_RbVal args[SX_MAXARGS];
+            sp_RbVal slots[SX_MAXARGS + 1], *args = slots + 1;
+            int shift = c->reopened != 0;
+            slots[0] = recv;
+            #{dyn ? '' : 'if (shift) recv = sp_box_class((sp_Class){ sx_cls_id[c->reopened - 1], 0 });'}
             for (int i = 0; i < c->argc && !c->err; i++) {
               args[i] = sx_in(c, &c->v[c->first + i + 1]);
               sx_keep(keep, args[i]);
@@ -1273,7 +1543,7 @@ module SpinelMrbgem
             sp_RbVal out = sp_box_nil();
             SP_GC_ROOT_RBVAL(out);
             #{dyn ? MRBC_DYN_SEND : MRBC_STATIC_SEND}
-            for (int i = 0; i < c->argc; i++) {
+            for (int i = -shift; i < c->argc; i++) {
               mrbc_value *s = &c->v[c->first + i + 1];
               if (s->tt != MRBC_TT_STRING) continue;
               const char *b = sp_poly_to_s(args[i]);
@@ -1290,7 +1560,7 @@ module SpinelMrbgem
             mrbc_class *k = cls[0] && !strchr(cls, ':') ? mrbc_get_class_by_name(cls) : 0;
             return k ? k : MRBC_CLASS(RuntimeError);
           }
-          static void sx_send_at(mrbc_vm *vm, mrbc_value v[], int argc, int first) {
+          static void sx_send_at(mrbc_vm *vm, mrbc_value v[], int argc, int first, int reopened) {
             int kw = v[first + argc + 1].tt == MRBC_TT_HASH;
             if (v[first + argc + 1 + kw].tt == MRBC_TT_PROC) {
               mrbc_raise(vm, MRBC_CLASS(NotImplementedError), "spinel-mrbgem passes no block on mruby/c");
@@ -1306,6 +1576,7 @@ module SpinelMrbgem
             c.v = v;
             c.argc = argc;
             c.first = first;
+            c.reopened = reopened;
             c.ret = mrbc_nil_value();
             const char *cls = 0, *msg = 0;
             char text[128];
@@ -1324,14 +1595,16 @@ module SpinelMrbgem
             if (c.err) { mrbc_raise(vm, MRBC_CLASS(TypeError), c.err); return; }
             SET_RETURN(c.ret);
           }
-          static void sx_send(mrbc_vm *vm, mrbc_value v[], int argc) { sx_send_at(vm, v, argc, 0); }
-          #{dyn ? 'static void sx_missing(mrbc_vm *vm, mrbc_value v[], int argc) { sx_send_at(vm, v, argc - 1, 1); }' : ''}
+          static void sx_send(mrbc_vm *vm, mrbc_value v[], int argc) { sx_send_at(vm, v, argc, 0, 0); }
+          #{dyn ? 'static void sx_missing(mrbc_vm *vm, mrbc_value v[], int argc) { sx_send_at(vm, v, argc - 1, 1, 0); }' : ''}
 
           mrbc_class *sx_proxy_class(int i) { return sx_vm[i]; }
+          mrbc_class *sx_proxy_error(const char *cls) { return sx_error(cls); }
 
           int sx_proxy_try(void (*body)(void *), void *ctx, const char **cls, const char **msg) {
             return #{try}(body, ctx, cls, msg);
           }
+          #{dyn ? '' : MRBC_STATIC_CALLS}
 
           void sx_proxy_init(mrbc_vm *vm) {
             const char *cls = 0, *msg = 0;
@@ -1340,6 +1613,7 @@ module SpinelMrbgem
             sp_native_callback_leave(d);
             if (raised) { mrbc_raise(vm, MRBC_CLASS(RuntimeError), "spinel-mrbgem could not set up its classes"); return; }
             for (int i = 0; i < SX_N; i++) {
+              #{dyn ? '' : MRBC_REOPEN}
               mrbc_class *outer = sx_outer[i] >= 0 ? sx_vm[sx_outer[i]] : 0;
               if (sx_kind[i] == 'm') {
                 sx_vm[i] = outer ? mrbc_define_module_under(vm, outer, sx_leaf[i]) : mrbc_define_module(vm, sx_leaf[i]);

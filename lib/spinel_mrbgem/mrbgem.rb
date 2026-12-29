@@ -16,14 +16,16 @@ module SpinelMrbgem
     # The gem holds the kernel's files, a copy of spinel-mrbgem, the kernel's modules in mrblib/, an
     # empty `src/.keep` and an mrbgem.rake that generates and builds the C for each build. +includes+
     # and +rbs+ are as for Spinel#compile: the gem holds the files spinel loads from the i-th include
-    # in `kernel/load_path/<i>/`, and +rbs+ as `kernel/sig/`. mrblib/ declares no module that
+    # in `kernel/load_path/<i>/`, +rbs+ as `kernel/sig/`, and the gem of each of +extensions+ as
+    # `kernel/ext/<gem>/`, which each build has spinel build. mrblib/ declares no module that
     # +lib.classes+ holds, since proxy.c defines it.
-    #: (Library, String, String, ?license: String, ?spinel: Spinel, ?includes: Array[String], ?rbs: String?) -> String
-    def write(lib, kernel, out_dir, license: "MIT", spinel: Spinel.new, includes: [], rbs: nil)
+    #: (Library, String, String, ?license: String, ?spinel: Spinel, ?includes: Array[String], ?rbs: String?, ?extensions: Extensions) -> String
+    def write(lib, kernel, out_dir, license: "MIT", spinel: Spinel.new, includes: [], rbs: nil, extensions: Extensions::NONE)
       name = lib.name
       dir = File.join(out_dir, "picoruby-#{name}")
       FileUtils.rm_rf(dir)
-      kernel_path = vendor_kernel(spinel, lib, kernel, File.join(dir, "kernel"), includes)
+      kernel_path = vendor_kernel(spinel, lib, kernel, File.join(dir, "kernel"), includes, extensions)
+      extensions.dirs.each { vendor_extension(_1, File.join(dir, "kernel", "ext", File.basename(_1))) }
       FileUtils.cp_r(rbs, File.join(dir, "kernel", "sig")) if rbs
       vendor_spinel_mrbgem(File.join(dir, "spinel_mrbgem"))
       FileUtils.mkdir_p([File.join(dir, "src"), File.join(dir, "mrblib")])
@@ -31,7 +33,8 @@ module SpinelMrbgem
       mods = lib.entries.map(&:mod).uniq - lib.classes.map(&:path)
       File.write(File.join(dir, "mrblib", "#{name}.rb"), mods.map { "module #{_1}\nend\n" }.join)
       entries = lib.entries.map { "#{_1.mod}.#{_1.name}" }
-      roots = { includes: includes.each_index.map { "kernel/load_path/#{_1}" }, rbs: rbs && "kernel/sig", classes: lib.classes }
+      roots = { includes: includes.each_index.map { "kernel/load_path/#{_1}" }, rbs: rbs && "kernel/sig", classes: lib.classes,
+                extensions: extensions.dirs.map { "kernel/ext/#{File.basename(_1)}" } }
       File.write(File.join(dir, "mrbgem.rake"), rake(kernel_path.delete_prefix("#{dir}/"), entries, name, license, **roots))
       dir
     end
@@ -39,7 +42,8 @@ module SpinelMrbgem
     # Generates the library's C into +dir+: src/ holds the runtime, the kernel, the typed entries
     # (`<name>_glue.c`) and binding.c, and include/ the public header. A file is rewritten only when
     # its bytes differ and a file no longer generated is removed. A newlib library gets spinel's
-    # `newlib/` layer in src/newlib.
+    # `newlib/` layer in src/newlib. A library that loads C extensions gets spinel's `ruby.h` in src/ and
+    # their static libraries as `lib/ext<i>.a`.
     #: (Library, String) -> void
     def generate(lib, dir)
       Dir.mktmpdir do |tmp|
@@ -47,7 +51,10 @@ module SpinelMrbgem
         FileUtils.mkdir_p([File.join(src, "mruby"), File.join(src, "spinel"), File.join(tmp, "include", "spinel_mrbgem")])
         vendor_runtime(lib.runtime_dir, src)
         vendor_newlib(lib.runtime_dir, File.join(src, "newlib")) if lib.newlib
-        lib.sources.each { |f| FileUtils.cp(f, src) }
+        FileUtils.cp_r(File.join(lib.runtime_dir, "..", "include", "."), src) if lib.cext?
+        FileUtils.mkdir_p(File.join(tmp, "lib"))
+        lib.archives.each_with_index { |f, i| FileUtils.cp(f, File.join(tmp, "lib", "ext#{i}.a")) }
+        lib.sources.each { |f| FileUtils.cp([f, *Dir[File.join(File.dirname(f), "*.h")]], src) }
         File.write(File.join(src, "#{lib.name}_spinel.c"), lib.kernel_c)
         File.write(File.join(src, "#{lib.name}_spinel.h"), lib.kernel_h)
         File.write(File.join(src, "#{lib.name}_glue.c"), Glue.source(lib))
@@ -76,14 +83,17 @@ module SpinelMrbgem
     # Copies to +dest+, at the same path relative to the kernel's directory, each file spinel loads for
     # +kernel+ and each directory under the kernel's directory that +lib+'s `-I` and `-L` flags name, and
     # returns the copy of +kernel+. A file loaded from the i-th of +includes+ goes to `load_path/<i>/`,
-    # at its path relative to that include. Any other loaded file must belong to spinel's own install.
-    #: (Spinel, Library, String, String, ?Array[String]) -> String
-    def vendor_kernel(spinel, lib, kernel, dest, includes = [])
+    # at its path relative to that include. Any other loaded file must belong to spinel's own install or be
+    # what spinel built of +extensions+.
+    #: (Spinel, Library, String, String, ?Array[String], ?Extensions) -> String
+    def vendor_kernel(spinel, lib, kernel, dest, includes = [], extensions = Extensions::NONE)
       base = "#{File.realpath(File.dirname(File.expand_path(kernel)))}/"
       root = "#{File.expand_path("..", lib.runtime_dir)}/"
       roots = includes.map { "#{File.realpath(_1)}/" }
       roots.each_index { FileUtils.mkdir_p(File.join(dest, "load_path", _1.to_s)) }
-      spinel.load_files(kernel, includes:).each do |file|
+      built = extensions.includes.map { "#{File.realpath(_1)}/" }
+      spinel.load_files(kernel, includes: includes + extensions.includes).each do |file|
+        next if built.any? { file.start_with?(_1) }
         i = roots.index { file.start_with?(_1) }
         next if !i && !file.start_with?(base) && file.start_with?(root)
         raise Error, "#{file} is loaded from outside the kernel's directory #{base}, its include directories and spinel's own files" unless i || file.start_with?(base)
@@ -98,6 +108,19 @@ module SpinelMrbgem
         FileUtils.cp_r("#{path}/.", target)
       end
       File.join(dest, File.basename(kernel))
+    end
+
+    # Copies the gem in +dir+ to +dest+, less what `gem install` built there: the extension libraries, and
+    # the Makefile and the objects beside each `extconf.rb`.
+    #: (String, String) -> void
+    def vendor_extension(dir, dest)
+      built = Dir.glob("**/*.{bundle,so}", base: dir)
+      Dir.glob("**/extconf.rb", base: dir).each { |f| built.concat(Dir.glob("{Makefile,mkmf.log,*.o}", base: File.join(dir, File.dirname(f))).map { File.join(File.dirname(f), _1) }) }
+      (Dir.glob("**/*", File::FNM_DOTMATCH, base: dir).select { File.file?(File.join(dir, _1)) } - built).each do |file|
+        target = File.join(dest, file)
+        FileUtils.mkdir_p(File.dirname(target))
+        FileUtils.cp(File.join(dir, file), target)
+      end
     end
 
     # Copies spinel-mrbgem's lib directory to +dest+.
@@ -115,12 +138,19 @@ module SpinelMrbgem
     # changed header or flag rebuilds them, and `<name>_sealed` links them into one object whose only
     # global symbols are #exports. Each gem so holds its own kernel and runtime, and a build links
     # several gems. +includes+ and +rbs+ are as for Spinel#compile, and +classes+ are the
-    # `[path, kind, superclass]` of its +classes+.
-    #: (untyped, kernel: String, entries: Array[String], name: String, ?includes: Array[String], ?rbs: String?, ?classes: Array[[String, String, String?]], ?spinel: Spinel) -> void
-    def setup(spec, kernel:, entries:, name:, includes: [], rbs: nil, classes: [], spinel: Spinel.new)
+    # `[path, kind, superclass]` of its +classes+. +extensions+ are the directories of the gems whose C
+    # extensions spinel builds, in cext/ of the gem's build directory, and a build with them leaves libc's
+    # allocation alone.
+    #: (untyped, kernel: String, entries: Array[String], name: String, ?includes: Array[String], ?rbs: String?, ?classes: Array[[String, String, String?]], ?extensions: Array[String], ?spinel: Spinel) -> void
+    def setup(spec, kernel:, entries:, name:, includes: [], rbs: nil, classes: [], extensions: [], spinel: Spinel.new)
       build = spec.build
+      cc = target_cc(build)
+      if !extensions.empty? && build.cc.defines.flatten.include?("PICORB_ALLOC_ESTALLOC")
+        raise Error, "a rubygem with a C extension needs libc's allocation: set conf.picoruby(alloc_estalloc: false) or conf.femtoruby(alloc_libc: false) in the build config"
+      end
       classes = classes.map { |path, kind, superclass| Klass.new(path:, kind:, superclass:) }
-      lib = spinel.compile(kernel, entries, name:, cc: target_cc(build), includes:, rbs:, classes:)
+      extensions = spinel.extensions(extensions, cache: File.join(spec.build_dir, "cext"), cc:)
+      lib = spinel.compile(kernel, entries, name:, cc:, includes:, rbs:, classes:, extensions:)
       gen = File.join(spec.build_dir, "gen")
       obj = File.join(spec.build_dir, "obj")
       generate(lib, gen)
@@ -130,6 +160,7 @@ module SpinelMrbgem
       link(spec, lib, spec.objfile(File.join(obj, "newlib", "sp_newlib")))
       spec.export_include_paths << "#{gen}/include"
       objs = Dir[File.join(gen, "src", "*.c")].sort.map { spec.objfile(File.join(obj, File.basename(_1, ".c"))) }
+      objs.concat(Dir[File.join(gen, "lib", "*.a")].sort)
       sealed = spec.objfile(File.join(spec.build_dir, "#{lib.name}_sealed"))
       names = exports(lib, mrubyc: build.cc.defines.flatten.include?("PICORB_VM_MRUBYC"))
       Rake::FileTask.define_task(sealed => objs) { seal(build, sealed, objs, names) }
@@ -187,12 +218,12 @@ module SpinelMrbgem
 
     # The defines, include paths and flags that compile the C +generate+ wrote into +gen+ for +lib+.
     # A newlib library's include paths start with the `newlib/` layer, and its flags force-include
-    # `sp_newlib_config.h`.
+    # `sp_newlib_config.h`. A library that loads C extensions compiles as C11.
     #: (Library, String) -> [Array[String], Array[String], Array[String]]
     def compile_flags(lib, gen)
       defines = lib.defines + lib.cflags.grep(/\A-D/).map { _1.delete_prefix("-D") }
       includes = lib.cflags.grep(/\A-I/).map { _1.delete_prefix("-I") } + ["#{gen}/src", "#{gen}/include"]
-      flags = lib.cflags.grep_v(/\A-[ID]/)
+      flags = lib.cflags.grep_v(/\A-[ID]/) + (lib.cext? ? ["-std=gnu11"] : [])
       return [defines, includes, flags] unless lib.newlib
       [defines, ["#{gen}/src/newlib", *includes], [*flags, "-include #{gen}/src/newlib/sp_newlib_config.h"]]
     end
@@ -254,12 +285,14 @@ module SpinelMrbgem
     end
 
     # The mrbgem.rake that loads the gem's copy of spinel-mrbgem and has +setup+ generate the C at build time
-    # from +kernel+, with +includes+, +rbs+ and +classes+; each path is relative to the gem's directory.
-    #: (String, Array[String], String, String, ?includes: Array[String], ?rbs: String?, ?classes: Array[Klass]) -> String
-    def rake(kernel, entries, name, license, includes: [], rbs: nil, classes: [])
+    # from +kernel+, with +includes+, +rbs+, +classes+ and +extensions+; each path is relative to the gem's
+    # directory.
+    #: (String, Array[String], String, String, ?includes: Array[String], ?rbs: String?, ?classes: Array[Klass], ?extensions: Array[String]) -> String
+    def rake(kernel, entries, name, license, includes: [], rbs: nil, classes: [], extensions: [])
       path = ->(rel) { "File.join(__dir__, #{rel.inspect})" }
       roots = [*(", includes: [#{includes.map(&path).join(', ')}]" unless includes.empty?), *(", rbs: #{path.(rbs)}" if rbs),
-               *(", classes: #{classes.map { [_1.path, _1.kind, _1.superclass] }.inspect}" unless classes.empty?)].join
+               *(", classes: #{classes.map { [_1.path, _1.kind, _1.superclass] }.inspect}" unless classes.empty?),
+               *(", extensions: [#{extensions.map(&path).join(', ')}]" unless extensions.empty?)].join
       <<~RUBY
         $LOAD_PATH.unshift(File.join(__dir__, "spinel_mrbgem")) unless $LOAD_PATH.include?(File.join(__dir__, "spinel_mrbgem"))
         require "spinel_mrbgem"

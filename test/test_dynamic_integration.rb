@@ -67,7 +67,7 @@ class TestDynamicIntegration < Test::Unit::TestCase
       omit("SPINEL (a built spinel with fluxpinel), cc and PICORUBY_ROOT are required") unless PicoRubyBuild.available? && Fixtures.fluxpinel?
       dir = nil
       capture_output do
-        dir = PicoRubyBuild.build(PicoRubyBuild.host_config(vm, %w[lively], dynamic: true)) { Fixtures.lively_dynamic_gem(_1) }
+        dir = PicoRubyBuild.build(PicoRubyBuild.host_config(vm, %w[lively], libc: true)) { Fixtures.lively_dynamic_gem(_1) }
       end
       extra, extra_out = EXTRAS.fetch(vm)
       assert_equal EXPECTED + extra_out, PicoRubyBuild.run(vm, dir, %w[lively], PROGRAM + extra)
